@@ -1,8 +1,43 @@
-# 稼働アプリと通知永続化migrationの対応照合（#145）
+# 稼働アプリと通知永続化migrationの対応照合（#145 / #186）
 
-- Issue: [#145](https://github.com/IFs1991/seikotsuin_no_saas/issues/145)（親: [#134](https://github.com/IFs1991/seikotsuin_no_saas/issues/134)、関連: [#136](https://github.com/IFs1991/seikotsuin_no_saas/issues/136) / [#139](https://github.com/IFs1991/seikotsuin_no_saas/issues/139)）
+- Issue: [#145](https://github.com/IFs1991/seikotsuin_no_saas/issues/145)（親: [#134](https://github.com/IFs1991/seikotsuin_no_saas/issues/134)、関連: [#136](https://github.com/IFs1991/seikotsuin_no_saas/issues/136) / [#139](https://github.com/IFs1991/seikotsuin_no_saas/issues/139)）、後続運用引き継ぎ: [#186](https://github.com/IFs1991/seikotsuin_no_saas/issues/186)（親: [#185](https://github.com/IFs1991/seikotsuin_no_saas/issues/185)）
+- 運用手順正本（Stage A成果物）: [`docs/operations/NOTIFICATION_DURABILITY_MIGRATION_RUNBOOK.md`](../../../operations/NOTIFICATION_DURABILITY_MIGRATION_RUNBOOK.md)
 
-## 2026-11-26 の本番照合
+## 2026-12-01 の再照合と Stage A 差分検証（#186）
+
+- Stage A（手順・停止条件・隔離実DB差分検証・独立レビュー2件）: **`PREPARED`**
+- Stage B-1（2026-12-01以降の本番Vercel API / 本番DBカタログ再照合）: **`NOT_RUN`（本sessionはGitHub連携のみでVercel API・本番Supabase読取資格を持たないため `UNKNOWN`）**
+- Stage B-2（本番単一版適用）: **`NOT_RUN`（Stage B-1 で `MATCH` 確認時は再適用禁止・`NOT_APPLICABLE`）**
+- Stage B-3（本番患者への到達確認・実送信スモーク）: **`NOT_RUN`（実通知・患者行・本文・宛先は未取得）**
+
+### 1. 2026-12-01 11:17 UTC（20:17 JST）のRead-only観測結果
+
+| ID    | 照合項目                                               | 2026-12-01 判定 | 観測結果・UNKNOWNの取得元                                                                                                                                                                                                                                                                                     |
+| ----- | ------------------------------------------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P1    | 本番aliasの現行Vercel `dpl_*` と配信SHA                | **UNKNOWN**     | GitHub Deployments（`environment=Production`）の最新は `id=8074635797`・SHA `d52419e35a682feaf9b07dc29690c70a7e9ce68d`（2026-11-26 02:16:40 UTC、`state=success`）。ただしinstant rollback/promoteはGitHub Deploymentsに出ないため、現行 `dpl_*` は Vercel `vercel inspect` で要再確認。                      |
+| P2    | 公開本番aliasの稼働応答と静的JS内DBホスト定数          | **MATCH**       | 2026-12-01 11:17:23–24 UTC に `https://www.tiramisu-app.com/invite` と `https://seikotsuin-no-saas.vercel.app/invite` がともに HTTP 200（Vercel）を返し、同一chunk `page-c139438b21088aa9.js`・`webpack-08a69ffe4d4c9d10.js` 内の接続先ホストは `qnanuoqveidwvacvbhqp.supabase.co` で一致（秘密値は非出力）。 |
+| P3    | `04cd5827`（11月26日リハーサル基準）と `d52419e3` 差分 | **MATCH**       | `git diff 04cd5827..d52419e3` は本ディレクトリ内の証跡2ファイルのみで、`src/`・`supabase/`・依存関係の変更は0件。対象SQLのGit blobは `5e348a5aa0dd6dc7acd71704c61db02338a44465`（SHA-256 `3619f15229ec20f882b460e6d14193b77a791d57e247e4278acb07c0b498ef2a`）、固定CLIは `2.109.0` で不変。                   |
+| P4    | 2026-12-01時点の本番DB migration履歴                   | **UNKNOWN**     | 本sessionから `qnanuoqveidwvacvbhqp` へ接続していないため推測で埋めない。直近の確定記録は次節（2026-11-26 11:59 JST）の70版 `MATCH`。再確認元は [Runbook §3.2](../../../operations/NOTIFICATION_DURABILITY_MIGRATION_RUNBOOK.md#32-migration履歴実ddlロック旧claim有無のread-only-sql)。                      |
+| P5–P7 | 2026-12-01時点の本番trigger / function / index / ACL   | **UNKNOWN**     | 同上（直近の確定記録は2026-11-26 11:59 JSTの `MATCH`）。Stage B-1 で Runbook §3.2 を read-only 実行し、`MATCH` なら再適用せず完了記録とする。                                                                                                                                                                 |
+| P9    | 本番配信件数・過去の未達件数・患者到達                 | **UNKNOWN**     | 通知行・outbox行・患者行・宛先・本文は未取得（`NOT_RUN`）。                                                                                                                                                                                                                                                   |
+
+### 2. 2026-12-01 の隔離Supabase PostgreSQL 17.6 残余差分検証
+
+11月26日リハーサル（`04cd5827`）と正本SQL・69版/70版構成が同一であるため一致済みのロック計測・CLI中断試験は無理由で繰り返さず、11月26日時点で未検証だった**未適用DBでのRED挙動・単一版ガードSQLの停止条件・適用後のリマインダーCron再取得と安全な非送信抑制**を `public.ecr.aws/supabase/postgres:17.6.1.054`（PostgreSQL `17.6`、loopback隔離コンテナ）で実測した。詳細値は [`notification-migration-stage-a-deltas-2026-12-01.json`](./notification-migration-stage-a-deltas-2026-12-01.json) を参照。
+
+- **未適用69版DBでのRED（fail-closed＋一時PHI残留）**: 69版（digest `276f4324b7ea095b7621aa9c7c2cd17447cc8879dc5041418b5f91b5b7f067f0`）で `service_role` が通知claimを書くと、`email_outbox` は `0` 件のまま `reservation_notifications.status` が `'claimed'` で返り（アプリ側の再SELECT検査 `status !== 'enqueued'` が fail-closed で検知）、`detail.enqueue` に一時PHI intentが残留することを確認した。
+- **単一版ガードSQLの停止条件（S0〜S4）**: `S0` 70版 `MATCH` 到達後の再適用拒否（`ALREADY_APPLIED_MATCH_DO_NOT_REAPPLY`）、`S1` 手動index作成・`update_email_outbox_updated_at()` の全面/部分改変・適用後trigger無効化によるカタログ/履歴不整合（`CATALOG_HISTORY_DRIFT`）、`S2` 69版digest不一致（`UNEXPECTED_MIGRATION_SET_DRIFT`）、`S3` `claimed` または `failed` を含む未処分の `detail ? 'enqueue'` 行残存（`UNREVIEWED_LEGACY_CLAIMED_INTENT`）、`S4` 他接続のロック保持中の `LOCK TABLE ... NOWAIT` 即時中断（`55P03`）のすべてを Runbook §5.3 の抽出SQLそのもので実測し、履歴・カタログが無変更に保たれること、および正常適用後に `persist_reservation_notification_outbox()` MD5 `849fdb0d8b56f711e300e9815aa1e69a`・`update_email_outbox_updated_at()` MD5 `b1bd354522806ff80918b5f0752ffa5c` が一致することを確認した。
+- **適用後のCron再取得と `failed` 罠 / `skipped` 安全抑制**: 69→70版（digest `34745455b7654a210ea26b69ddcb62b2ef6db4a19fb96d2cd81e719667ff11de`、履歴8文digest `52aba1a77c903a6d76a1753aec3a1ac18a759c24a71f3b86c3e40db29160e7a2`）適用直後は旧 `claimed` 行5件すべてが未処理（`outbox=0`）のまま残る。その後リマインダーCron相当の条件更新（`start_time >= now()` かつ `status in ('claimed', 'failed')`）を実行すると、未来予約の旧 `claimed` 行（`res42`）だけでなく **`status = 'failed'` に変えた行（`res44`）も再取得されて `email_outbox` へ投入される**一方、**`status = 'skipped'` かつ `detail - 'enqueue'` で更新した行（`res45`）はtrigger発火も後続Cron再取得も起きず一時PHIが除去される**こと、また即時通知（`received`）や開始済み予約（`start_time < now()`）はCron対象外のまま残るため同 `skipped` 更新で安全に無害化できることを確認した。あわせて正本pgTAP **31/31 PASS** と正本rollback SQLの `P0001` 拒否を確認した。
+
+## 2026-11-26 11:58 JST の本番適用・事後照合記録（PR #162 マージ後記録の統合）
+
+PR [#162](https://github.com/IFs1991/seikotsuin_no_saas/pull/162) マージ（`2026-11-26 02:14:06 UTC` / `d52419e3`）および本番自動配備（`02:16:40 UTC`）の後、同日 **11:58 JST（`02:58:38–42 UTC`）** に人間承認のもと本番 `qnanuoqveidwvacvbhqp` へ `20260906003219_post_core100_notification_durability` が単一トランザクションで適用され、**11:59:17 JST / 11:59:48 JST の照合で `MATCH` が確認された**（出典: [PR #162 issuecomment-7181335165](https://github.com/IFs1991/seikotsuin_no_saas/pull/162#issuecomment-7181335165)、識別子 `release-145-20260906003219-20261126T025842Z`）。リポジトリ内の本文書にはマージ前の `10:31 JST MISMATCH` までしか反映されていなかったため、当時の確定記録をここに統合する:
+
+- **稼働アプリと接続先**: 両本番alias（`www.tiramisu-app.com` / `seikotsuin-no-saas.vercel.app`）とも `dpl_BGUCyt3ZJhT4Ry2tDVEX2qyK4fxH`（`main@d52419e3`、`READY`）、公開JSのDBホストは `qnanuoqveidwvacvbhqp.supabase.co`。12:01 JSTの `HEAD /invite` は HTTP 200。
+- **事前確認（11:58:13 JST）**: 対象表の競合ロックなし、60秒超トランザクションなし、旧 `claimed` の一時intent該当なし（有無のみ照会）。物理バックアップ7件すべて `COMPLETED`（最新 `inserted_at`: 同日 08:00:27 JST）、PITRは無効。
+- **適用と事後カタログ（11:58:38–42 JST → 11:59:17 / 11:59:48 JST）**: Supabase CLI `2.109.0`・`NOWAIT`・検証込み上限3秒で実行し終了コード0。適用後は全70版一致（履歴8文のSHA-256 `52aba1a77c903a6d76a1753aec3a1ac18a759c24a71f3b86c3e40db29160e7a2`、再dry-run未適用0件）、`reservation_notification_durable_enqueue` 有効、`app_private.persist_reservation_notification_outbox()` は `SECURITY INVOKER`・空 `search_path`・EXECUTEは `postgres` と `service_role` のみ、`update_email_outbox_updated_at()` の `+1 µs` 単調更新、`email_outbox_processing_lease_idx` の `ready` / `valid`、3表のRLS・ポリシー・ACLおよび既存時刻更新trigger 2件の一致を確認。患者への実到達確認・既存claim補正/再送・リストアは未実施（`UNKNOWN` / `NOT_RUN`）。
+
+## 2026-11-26 の本番照合（09:41–10:31 JST・適用前の記録）
 
 **総合判定 MISMATCH**。2026-11-26 00:41–00:45 UTC に、本番アプリが要求する通知永続化用のtriggerとfunctionが、接続先DBに存在しないことを確認した。
 
