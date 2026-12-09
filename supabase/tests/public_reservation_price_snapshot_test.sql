@@ -2,7 +2,7 @@ begin;
 
 set local search_path = pg_catalog, extensions, public, auth;
 
-select plan(27);
+select plan(32);
 
 -- T01: RPC security attributes and fixed search_path are preserved
 select ok(
@@ -913,6 +913,53 @@ select is(
   row(1500.00::numeric(10,2), 1500.00::numeric(10,2), null::numeric(10,2), 'unconfirmed'::text, true)::text,
   'T27: 0-yen menu with 1500 nomination fee persists price=1500.00, status=unconfirmed, and issued reward'
 );
+
+-- Isolate each amount case in its own event and time slot.
+create function pg_temp.claim_price(
+  menu_price numeric, nomination_fee numeric, requested boolean, slot_offset interval
+) returns numeric
+language plpgsql as $test$
+declare
+  clinic constant uuid := 'f1880000-0000-4000-8000-000000000001';
+  staff constant uuid := 'f1880000-0000-4000-8000-000000000011';
+  customer constant uuid := 'f1880000-0000-4000-8000-000000000021';
+  menu constant uuid := 'f1880000-0000-4000-8000-000000000031';
+  event_id uuid := gen_random_uuid();
+  starts_at timestamptz := date_trunc('minute', now() + interval '2 days') + slot_offset;
+  reservation_id uuid;
+begin
+  update public.menus set price = menu_price where id = menu;
+  update public.resources set nomination_fee = claim_price.nomination_fee where id = staff;
+  perform public.create_staff_availability_event(
+    event_id, clinic, staff, starts_at, 'priority_booking', null,
+    jsonb_build_array(jsonb_build_object('customerId', customer, 'lineUserId', 'U-os188-a1',
+      'text', 'price boundary', 'bookingUrl', 'https://example.invalid/price'))
+  );
+  select booked.id into strict reservation_id
+  from public.create_staff_availability_reservation(
+    clinic, event_id, customer, 'U-os188-a1', menu, staff,
+    starts_at, starts_at + interval '30 minutes', null, 'line', requested, '[]'::jsonb, null
+  ) booked;
+  return (select price from public.reservations where id = reservation_id);
+end
+$test$;
+
+select throws_ok(
+  $$select pg_temp.claim_price('NaN', 0, true, interval '1 hour')$$,
+  'P0001', 'STAFF_AVAILABILITY_CLAIM_CONFLICT', 'T28: reject NaN menu price'
+);
+select throws_ok(
+  $$select pg_temp.claim_price(100, 'NaN', true, interval '2 hours')$$,
+  'P0001', 'STAFF_AVAILABILITY_CLAIM_CONFLICT', 'T29: reject NaN nomination fee'
+);
+select throws_ok(
+  $$select pg_temp.claim_price(99999999.99, 0.01, true, interval '3 hours')$$,
+  'P0001', 'STAFF_AVAILABILITY_CLAIM_CONFLICT', 'T30: reject total above numeric(10,2) range'
+);
+select is(pg_temp.claim_price(99999999.98, 0.01, true, interval '4 hours'),
+  99999999.99, 'T31: accept the largest representable snapshot');
+select is(pg_temp.claim_price(99999999.99, 0.01, false, interval '5 hours'),
+  99999999.99, 'T32: exclude an unrequested nomination fee from the total');
 
 select * from finish();
 

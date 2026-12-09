@@ -9,6 +9,12 @@ Spec: [`spec-public-reservation-price-snapshot-v0.1.md`](../../spec-public-reser
 - 実行環境: 隔離ローカル Supabase（固定 CLI `2.109.0` / PostgreSQL 17 / `127.0.0.1:54331`・`54332`）。なお検証用Linux VM環境では `supabase_realtime` コンテナが monotonic clock 逆行で起動終了（exit 134）したため、リポジトリの `supabase/config.toml` は変更せず、一時 workdir 側で `[realtime] enabled = false` かつ `-x studio,edge-runtime,imgproxy` でDB・Auth・PostgRESTを起動して検証した。
 - 本ファイル群はローカル実DBでの補助証跡であり、正本の clean replay ゲートは CI `Database Contract`（および本番適用前の事前スナップショット比較）である。**本番DBへの migration 適用は未実施（人間承認待ち）**。
 
+## LINE空き枠の料金境界
+
+2026-12-10のレビューで、LINE空き枠claimの料金境界を再検証した。隔離PostgreSQL 17.6に #204 の71件のmigrationとseedを適用し、`public_reservation_price_snapshot_test.sql` を実行した。修正前の `0f77de05` では、メニュー料金・指名料にそれぞれ `NaN` を設定した2件で予約が成立し、合計が上限を0.01円超える1件では `22003` が返った。修正後は3件とも `P0001 / STAFF_AVAILABILITY_CLAIM_CONFLICT` で拒否し、上限ちょうど・指名なしの正常例を含む32項目が成功した。関数本体のMD5は修正前 `ce66dfd7525eb0b5b5e3eb6c0a8ef707`、修正後 `061f503dc62a58b27117cccb603493e4` だった。
+
+同じデータベースで `supabase/tests/*.sql` 全24スイートを実行し、1,058項目が成功した。
+
 ## 同梱ファイル
 
 | ファイル | 内容 |

@@ -41,6 +41,8 @@
 
 ### 2.2 作成3経路ごとの保存値
 
+LINE空き枠claimでは、DBでメニュー料金と指名料をそれぞれ `0.00` から `99,999,999.99` までの値に限る。指名時のみ指名料を加え、合計が予約列 `numeric(10,2)` の上限を超える場合は、予約を作成する前に `STAFF_AVAILABILITY_CLAIM_CONFLICT` を返す。PostgreSQLの `numeric` が許容する `NaN` も同じ扱いとする。
+
 公開予約にはメニューオプション選択（`selected_options`）が存在しないため、予約時点の予定総額は `price = menuPrice + staffNominationFee` で一意に定まる。
 
 | 公開作成経路 | `is_staff_requested` | `staff_nomination_fee` | `price`（予約時点snapshot） | `actual_price`（確定実績） |

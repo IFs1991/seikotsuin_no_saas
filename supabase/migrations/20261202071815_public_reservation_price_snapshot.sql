@@ -85,7 +85,8 @@ declare
   v_menu_price numeric(10,2);
   v_menu_found boolean := false;
   v_staff_nomination_fee numeric(10,2);
-  v_price numeric(10,2);
+  v_price numeric;
+  v_max_price constant numeric := 99999999.99;
 begin
   select event.*
   into locked_event
@@ -152,8 +153,8 @@ begin
   ) or not v_resource_found
      or not v_menu_found
      or v_menu_price is null
-     or v_menu_price < 0
-     or coalesce(v_resource_nomination_fee, 0) < 0
+     or v_menu_price not between 0 and v_max_price
+     or coalesce(v_resource_nomination_fee, 0) not between 0 and v_max_price
      or p_is_staff_requested is null
      or p_end_time <= p_start_time
      or p_start_time <= now()
@@ -165,7 +166,10 @@ begin
     when p_is_staff_requested then coalesce(v_resource_nomination_fee, 0)::numeric(10,2)
     else 0::numeric(10,2)
   end;
-  v_price := (v_menu_price + v_staff_nomination_fee)::numeric(10,2);
+  v_price := v_menu_price + v_staff_nomination_fee;
+  if v_price > v_max_price then
+    raise exception using errcode = 'P0001', message = 'STAFF_AVAILABILITY_CLAIM_CONFLICT';
+  end if;
 
   insert into public.reservations (
     clinic_id,
