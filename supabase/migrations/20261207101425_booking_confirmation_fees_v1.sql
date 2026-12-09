@@ -92,7 +92,9 @@ create table public.booking_fee_evaluations (
     (supersedes_id is not null and review_reason is not null and length(trim(review_reason)) between 1 and 200))
 );
 create unique index booking_fee_initial_once on public.booking_fee_evaluations(reservation_id) where supersedes_id is null;
-create index booking_fee_evaluation_history on public.booking_fee_evaluations(clinic_id,reservation_id,evaluated_at);
+create index booking_fee_evaluation_history on public.booking_fee_evaluations(reservation_id,clinic_id,evaluated_at);
+create index booking_fee_evaluation_correction_idx on public.booking_fee_evaluations(supersedes_id,reservation_id,clinic_id)
+  where supersedes_id is not null;
 create index booking_confirmations_by_clinic on public.booking_confirmation_events(clinic_id,first_confirmed_at);
 create index booking_fee_evaluations_policy_idx on public.booking_fee_evaluations(policy_version);
 create index booking_fee_evaluations_os_evidence_idx on public.booking_fee_evaluations(os_evidence_id,clinic_id) where os_evidence_id is not null;
