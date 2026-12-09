@@ -70,6 +70,10 @@ type BookingData = {
   menus: PublicMenu[];
   resources: PublicResource[];
   bookingForm: PublicBookingFormSettings;
+  handoff?: {
+    token: string;
+    displayPolicy: 'general_catalog' | 'restricted_catalog';
+  };
 };
 
 type ApiEnvelope<T> =
@@ -285,10 +289,17 @@ function loadTurnstileScript(): Promise<void> {
   return turnstileScriptPromise;
 }
 
-async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+async function fetchJson<T>(
+  url: string,
+  signal?: AbortSignal,
+  handoff?: string
+): Promise<T> {
   const response = await fetch(url, {
     signal,
-    headers: { Accept: 'application/json' },
+    headers: {
+      Accept: 'application/json',
+      ...(handoff ? { 'X-Yoi-Handoff': handoff } : {}),
+    },
   });
   const json = (await response.json()) as ApiEnvelope<T>;
   if (!response.ok || !json.success) {
@@ -434,7 +445,7 @@ function NavigationButtons({
   step: WizardStep;
   canGoNext: boolean;
   submitting?: boolean;
-  onBack: () => void;
+  onBack?: () => void;
   onNext: () => void;
 }) {
   return (
@@ -443,7 +454,7 @@ function NavigationButtons({
         type='button'
         variant='outline'
         size='touch'
-        disabled={step === 1 || submitting}
+        disabled={step === 1 || !onBack || submitting}
         onClick={onBack}
         aria-label='前のステップへ戻る'
       >
@@ -665,7 +676,31 @@ function TurnstileWidget({
   );
 }
 
-export function PublicBookingForm({
+function currentHandoffToken() {
+  return new URLSearchParams(window.location.hash.slice(1)).get('h');
+}
+
+export function PublicBookingForm(props: PublicBookingFormProps) {
+  const [handoffRevision, setHandoffRevision] = useState(0);
+  useEffect(() => {
+    if (props.embedded) return;
+    let token = currentHandoffToken();
+    const onHashChange = () => {
+      const next = currentHandoffToken();
+      if (next !== token) {
+        token = next;
+        setHandoffRevision(revision => revision + 1);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [props.embedded]);
+  return (
+    <BookingWizard key={`${props.clinicId}-${handoffRevision}`} {...props} />
+  );
+}
+
+function BookingWizard({
   clinicId,
   embedded = false,
   previewMode = false,
@@ -688,6 +723,7 @@ export function PublicBookingForm({
     null
   );
   const [loading, setLoading] = useState(true);
+  const handoff = bookingData?.handoff;
   const [catalogRevision, setCatalogRevision] = useState(0);
   const [availabilityLoading, setAvailabilityLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -757,6 +793,56 @@ export function PublicBookingForm({
       setLoadError(null);
       try {
         const urls = buildPublicBookingUrls(clinicId);
+        const token = embedded ? null : currentHandoffToken();
+        if (token !== null) {
+          if (!token || availabilityEventId || campaignId) {
+            throw new Error(
+              'この予約リンクは利用できません。良いサロンで予約枠を選び直してください。'
+            );
+          }
+          const [offer, form] = await Promise.all([
+            fetchJson<{
+              clinic_name: string;
+              display_policy: 'general_catalog' | 'restricted_catalog';
+              menu: PublicMenu;
+              resource: PublicResource | null;
+              date: string;
+              time: string;
+            }>(
+              '/api/public/yoi?clinic_id=' + encodeURIComponent(clinicId),
+              controller.signal,
+              token
+            ),
+            fetchJson<PublicBookingFormSettings>(
+              urls.bookingForm,
+              controller.signal
+            ),
+          ]);
+          if (
+            !form.atomic_pricing ||
+            !['general_catalog', 'restricted_catalog'].includes(
+              offer.display_policy
+            )
+          ) {
+            throw new Error('この掲載からの予約は現在受け付けていません。');
+          }
+          setBookingData({
+            clinicName: offer.clinic_name,
+            menus: [offer.menu],
+            resources: offer.resource ? [offer.resource] : [],
+            bookingForm: form,
+            handoff: { token, displayPolicy: offer.display_policy },
+          });
+          setFormData(prev => ({
+            ...prev,
+            menuId: offer.menu.id,
+            resourceId: offer.resource?.id ?? ANY_RESOURCE_ID,
+            date: offer.date,
+            time: offer.time,
+          }));
+          setStep(4);
+          return;
+        }
         if (catalogRevision) {
           const refresh = '&quote_revision=' + Date.now();
           urls.menus += refresh;
@@ -817,7 +903,14 @@ export function PublicBookingForm({
     load();
 
     return () => controller.abort();
-  }, [bookingFormOverride, clinicId, catalogRevision]);
+  }, [
+    bookingFormOverride,
+    clinicId,
+    catalogRevision,
+    embedded,
+    availabilityEventId,
+    campaignId,
+  ]);
 
   useEffect(() => {
     const liffId = bookingData?.bookingForm.liff_id;
@@ -951,7 +1044,7 @@ export function PublicBookingForm({
   }, [bookingData?.bookingForm.turnstile_site_key, lineIdToken]);
 
   useEffect(() => {
-    if (useDedicatedEventSlot) {
+    if (useDedicatedEventSlot || handoff) {
       setAvailabilityLoading(false);
       return;
     }
@@ -1001,6 +1094,7 @@ export function PublicBookingForm({
     clinicId,
     formData.menuId,
     formData.resourceId,
+    handoff,
     todayString,
     useDedicatedEventSlot,
   ]);
@@ -1070,9 +1164,11 @@ export function PublicBookingForm({
     [campaignId]
   );
 
-  const hasBookableChoices = menus.length > 0 && resources.length > 0;
+  const hasBookableChoices =
+    menus.length > 0 && (resources.length > 0 || Boolean(handoff));
   const supportsReplay =
     bookingForm.atomic_pricing === true && !activeAvailabilityEventId;
+  const restrictedCatalog = handoff?.displayPolicy === 'restricted_catalog';
   const submitAttempt = useRef<{ fingerprint: string; key: string } | null>(
     null
   );
@@ -1165,7 +1261,9 @@ export function PublicBookingForm({
       return (
         !submitting &&
         !previewMode &&
-        (!bookingForm.atomic_pricing || totalScheduledPrice !== null) &&
+        (!bookingForm.atomic_pricing ||
+          restrictedCatalog ||
+          totalScheduledPrice !== null) &&
         (!isTurnstileRequired ||
           Boolean(turnstileToken) ||
           (supportsReplay && submitAttempt.current !== null))
@@ -1182,6 +1280,7 @@ export function PublicBookingForm({
     matchesEventSlot,
     previewMode,
     questionResponses,
+    restrictedCatalog,
     selectedSlot,
     step,
     submitting,
@@ -1338,14 +1437,17 @@ export function PublicBookingForm({
           availabilityEventState.status === 'ready'
             ? (activeAvailabilityEventId ?? undefined)
             : undefined,
-        expected_price: bookingForm.atomic_pricing
-          ? (totalScheduledPrice ?? undefined)
-          : undefined,
+        expected_price:
+          bookingForm.atomic_pricing && !restrictedCatalog
+            ? (totalScheduledPrice ?? undefined)
+            : undefined,
+        handoff_token: handoff?.token,
       };
       const fingerprint = JSON.stringify(payload);
       const prior = supportsReplay ? submitAttempt.current : null;
       const retry = prior?.fingerprint === fingerprint;
-      const stillAvailable = retry || (await validateSelectedSlot());
+      const stillAvailable =
+        retry || Boolean(handoff) || (await validateSelectedSlot());
       if (!stillAvailable) {
         throw new Error('選択した枠は受付できなくなりました');
       }
@@ -1442,6 +1544,8 @@ export function PublicBookingForm({
     normalizedCampaignId,
     supportsReplay,
     totalScheduledPrice,
+    handoff,
+    restrictedCatalog,
     activeAvailabilityEventId,
     availabilityEventState,
     questionResponses,
@@ -1453,10 +1557,11 @@ export function PublicBookingForm({
 
   const goBack = useCallback(() => {
     setStep(prev => {
+      if (handoff && prev <= 4) return 4;
       if (prev === 6 && !hasQuestionStep) return 4;
       return prev > 1 ? ((prev - 1) as WizardStep) : prev;
     });
-  }, [hasQuestionStep]);
+  }, [hasQuestionStep, handoff]);
 
   const goNext = useCallback(async () => {
     if (step === 3) {
@@ -1976,7 +2081,7 @@ export function PublicBookingForm({
           <NavigationButtons
             step={step}
             canGoNext={canContinue}
-            onBack={goBack}
+            onBack={handoff ? undefined : goBack}
             onNext={goNext}
           />
         </section>
@@ -2083,8 +2188,10 @@ export function PublicBookingForm({
             <div className='grid grid-cols-[7rem_1fr] gap-3 px-3 py-3'>
               <dt className='text-slate-500'>料金</dt>
               <dd className='font-medium text-slate-900'>
-                {totalScheduledPrice !== null &&
-                configuredMenuPrice !== null ? (
+                {restrictedCatalog ? (
+                  '料金は予約前に店舗へご確認ください。'
+                ) : totalScheduledPrice !== null &&
+                  configuredMenuPrice !== null ? (
                   <>
                     <div>{formatPrice(totalScheduledPrice)}</div>
                     {staffNominationFee !== null && staffNominationFee > 0 && (

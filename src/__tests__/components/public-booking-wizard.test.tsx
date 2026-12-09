@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { PublicBookingForm } from '@/app/(public)/booking/[clinic_id]/page';
 import { reservationCreateSchema } from '@/app/api/public/schema';
@@ -58,6 +58,7 @@ describe('PublicBookingForm wizard', () => {
   let bookingFormStatus: number;
   let availabilityEventStatus: number;
   let queuedReservationResponses: Response[];
+  let handoffDisplayPolicy: 'general_catalog' | 'restricted_catalog';
 
   beforeEach(() => {
     bookingFormData = defaultBookingFormData();
@@ -66,6 +67,7 @@ describe('PublicBookingForm wizard', () => {
     bookingFormStatus = 200;
     availabilityEventStatus = 200;
     queuedReservationResponses = [];
+    handoffDisplayPolicy = 'general_catalog';
     mockLiffIsInClient.mockReturnValue(true);
     mockLiffInit.mockResolvedValue(undefined);
     mockLiffGetIDToken.mockReturnValue(null);
@@ -73,6 +75,36 @@ describe('PublicBookingForm wizard', () => {
     fetchMock = jest.spyOn(global, 'fetch');
     fetchMock.mockImplementation(async (input, init) => {
       const url = new URL(String(input), 'http://localhost');
+
+      if (url.pathname === '/api/public/yoi') {
+        if (
+          new Headers(init?.headers).get('X-Yoi-Handoff') === 'revoked-handoff'
+        ) {
+          return jsonResponse(
+            { success: false, error: '掲載または予約枠を利用できません' },
+            404
+          );
+        }
+        expect(new Headers(init?.headers).get('X-Yoi-Handoff')).toBe(
+          'synthetic-handoff'
+        );
+        return jsonResponse({
+          success: true,
+          data: {
+            clinic_name: '掲載に同意した店舗',
+            display_policy: handoffDisplayPolicy,
+            menu: {
+              id: MENU_ID,
+              name: '掲載メニュー',
+              duration_minutes: 60,
+              price: menuPrice,
+            },
+            resource: null,
+            date: AVAILABILITY_EVENT_DATE,
+            time: '10:00',
+          },
+        });
+      }
 
       if (url.pathname === '/api/public/menus') {
         return jsonResponse({
@@ -218,6 +250,87 @@ describe('PublicBookingForm wizard', () => {
     Reflect.deleteProperty(window, 'turnstile');
     document.getElementById('cloudflare-turnstile-api')?.remove();
   });
+
+  it('同じ店舗の別リンクに移ると前の掲載条件を破棄して再検証する', async () => {
+    const originalUrl = window.location.href;
+    try {
+      window.history.replaceState(null, '', '#h=synthetic-handoff');
+      bookingFormData.atomic_pricing = true;
+      render(<PublicBookingForm clinicId={CLINIC_ID} />);
+      await screen.findByPlaceholderText('山田 太郎');
+      act(() => {
+        window.history.replaceState(null, '', '#h=revoked-handoff');
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+      });
+      expect(
+        await screen.findByText('掲載または予約枠を利用できません')
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByPlaceholderText('山田 太郎')
+      ).not.toBeInTheDocument();
+      expect(getReservationPostCalls(fetchMock)).toHaveLength(0);
+    } finally {
+      window.history.replaceState(null, '', originalUrl);
+    }
+  });
+
+  it.each([
+    { policy: 'restricted_catalog' as const, price: null, canSubmit: true },
+    { policy: 'general_catalog' as const, price: 0, canSubmit: true },
+    { policy: 'general_catalog' as const, price: null, canSubmit: false },
+  ])(
+    '署名付き掲載からの予約は公開条件と料金で受付を判定する ($policy, $price)',
+    async ({ policy, price, canSubmit }) => {
+      const originalUrl = window.location.href;
+      try {
+        window.history.replaceState(null, '', '#h=synthetic-handoff');
+        bookingFormData.atomic_pricing = true;
+        handoffDisplayPolicy = policy;
+        menuPrice = price;
+        const user = userEvent.setup();
+        render(<PublicBookingForm clinicId={CLINIC_ID} />);
+        await user.type(
+          await screen.findByPlaceholderText('山田 太郎'),
+          '合成 利用者'
+        );
+        await user.type(
+          screen.getByPlaceholderText('09012345678'),
+          '09012345678'
+        );
+        await user.click(screen.getByRole('button', { name: /次へ/ }));
+        expect(screen.getByText('掲載メニュー')).toBeInTheDocument();
+        const button = screen.getByRole('button', {
+          name: '予約リクエストを送信',
+        });
+        if (policy === 'restricted_catalog') {
+          expect(
+            screen.getByText('料金は予約前に店舗へご確認ください。')
+          ).toBeInTheDocument();
+        }
+        if (canSubmit) {
+          await user.click(button);
+          await screen.findByText(`予約番号: ${RESERVATION_ID}`);
+          const [post] = getReservationPostCalls(fetchMock);
+          expect(new Headers(post[1]?.headers).get('Idempotency-Key')).toMatch(
+            /^[a-f0-9]{48}$/
+          );
+          const body = parseReservationBody(post);
+          expect(body.handoff_token).toBe('synthetic-handoff');
+          expect(body.expected_price).toBe(price ?? undefined);
+        } else {
+          expect(button).toBeDisabled();
+          expect(getReservationPostCalls(fetchMock)).toHaveLength(0);
+        }
+        expect(
+          fetchMock.mock.calls.some(([url]) =>
+            /\/api\/public\/(menus|resources|availability)\?/.test(String(url))
+          )
+        ).toBe(false);
+      } finally {
+        window.history.replaceState(null, '', originalUrl);
+      }
+    }
+  );
 
   it.each([
     [5000, 1500, 6500],

@@ -7,10 +7,10 @@
     "clientModule records an explicit use-client directive, not the full import graph."
   ],
   "summary": {
-    "scannedSourceFiles": 692,
+    "scannedSourceFiles": 695,
     "catalogTables": 86,
     "catalogTablesWithLiteralReferences": 68,
-    "literalRpcNames": 42
+    "literalRpcNames": 46
   },
   "tables": [
     {
@@ -471,6 +471,11 @@
           "clientModule": false
         },
         {
+          "path": "src/app/api/public/yoi/route.ts",
+          "line": 128,
+          "clientModule": false
+        },
+        {
           "path": "src/lib/admin-settings/service.ts",
           "line": 275,
           "clientModule": false
@@ -497,7 +502,7 @@
         },
         {
           "path": "src/lib/services/atomic-public-booking.ts",
-          "line": 125,
+          "line": 138,
           "clientModule": false
         },
         {
@@ -1613,7 +1618,7 @@
         },
         {
           "path": "src/lib/services/atomic-public-booking.ts",
-          "line": 130,
+          "line": 143,
           "clientModule": false
         },
         {
@@ -2373,6 +2378,11 @@
           "clientModule": false
         },
         {
+          "path": "src/app/api/public/yoi/route.ts",
+          "line": 146,
+          "clientModule": false
+        },
+        {
           "path": "src/app/api/reservations/route.ts",
           "line": 358,
           "clientModule": false
@@ -2439,7 +2449,7 @@
         },
         {
           "path": "src/lib/services/atomic-public-booking.ts",
-          "line": 141,
+          "line": 154,
           "clientModule": false
         },
         {
@@ -3743,7 +3753,7 @@
       "calls": [
         {
           "path": "src/lib/services/atomic-public-booking.ts",
-          "line": 227,
+          "line": 294,
           "clientModule": false
         }
       ]
@@ -3764,6 +3774,16 @@
         {
           "path": "src/lib/services/staff-availability-service.ts",
           "line": 415,
+          "clientModule": false
+        }
+      ]
+    },
+    {
+      "name": "create_yoi_booking_v1",
+      "calls": [
+        {
+          "path": "src/lib/services/atomic-public-booking.ts",
+          "line": 287,
           "clientModule": false
         }
       ]
@@ -3868,7 +3888,17 @@
       "calls": [
         {
           "path": "src/lib/services/atomic-public-booking.ts",
-          "line": 103,
+          "line": 115,
+          "clientModule": false
+        }
+      ]
+    },
+    {
+      "name": "get_yoi_booking_replay_v1",
+      "calls": [
+        {
+          "path": "src/lib/services/atomic-public-booking.ts",
+          "line": 108,
           "clientModule": false
         }
       ]
@@ -4039,6 +4069,31 @@
         {
           "path": "src/lib/line/setup-admin-service.ts",
           "line": 400,
+          "clientModule": false
+        }
+      ]
+    },
+    {
+      "name": "yoi_booking_access_v1",
+      "calls": [
+        {
+          "path": "src/app/api/public/yoi/route.ts",
+          "line": 71,
+          "clientModule": false
+        },
+        {
+          "path": "src/lib/billing/public-reservation-write.ts",
+          "line": 38,
+          "clientModule": false
+        }
+      ]
+    },
+    {
+      "name": "yoi_booking_catalog_v1",
+      "calls": [
+        {
+          "path": "src/app/api/public/yoi/route.ts",
+          "line": 55,
           "clientModule": false
         }
       ]

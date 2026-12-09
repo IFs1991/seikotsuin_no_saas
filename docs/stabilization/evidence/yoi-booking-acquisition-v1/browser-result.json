@@ -1,0 +1,17 @@
+{
+  "bootstrap": 200,
+  "status": "passed",
+  "flow": "signed priority handoff",
+  "create": 201,
+  "replay": 201,
+  "sameReservationId": true,
+  "counts": {
+    "reservations": 1,
+    "receipts": 1,
+    "attributions": 1
+  },
+  "price": 6500,
+  "source": "priority",
+  "surface": "web",
+  "matchedProposalAndAgreement": true
+}

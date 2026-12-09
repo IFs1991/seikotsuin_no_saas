@@ -4593,6 +4593,87 @@ export type Database = {
           },
         ];
       };
+      reservation_acquisition_attributions: {
+        Row: {
+          clinic_id: string;
+          jti: string;
+          listing_consent_id: string;
+          menu_consent_id: string;
+          menu_id: string;
+          priority_consent_id: string | null;
+          proposal_id: string | null;
+          proposal_version: string | null;
+          recorded_at: string;
+          reservation_id: string;
+          source: string;
+          surface: string;
+        };
+        Insert: {
+          clinic_id: string;
+          jti: string;
+          listing_consent_id: string;
+          menu_consent_id: string;
+          menu_id: string;
+          priority_consent_id?: string | null;
+          proposal_id?: string | null;
+          proposal_version?: string | null;
+          recorded_at?: string;
+          reservation_id: string;
+          source: string;
+          surface: string;
+        };
+        Update: {
+          clinic_id?: string;
+          jti?: string;
+          listing_consent_id?: string;
+          menu_consent_id?: string;
+          menu_id?: string;
+          priority_consent_id?: string | null;
+          proposal_id?: string | null;
+          proposal_version?: string | null;
+          recorded_at?: string;
+          reservation_id?: string;
+          source?: string;
+          surface?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'reservation_acquisition_attri_listing_consent_id_clinic_id_fkey';
+            columns: ['listing_consent_id', 'clinic_id'];
+            isOneToOne: false;
+            referencedRelation: 'yoi_salon_listing_consents';
+            referencedColumns: ['id', 'clinic_id'];
+          },
+          {
+            foreignKeyName: 'reservation_acquisition_attri_menu_consent_id_clinic_id_me_fkey';
+            columns: ['menu_consent_id', 'clinic_id', 'menu_id'];
+            isOneToOne: false;
+            referencedRelation: 'yoi_salon_listing_consents';
+            referencedColumns: ['id', 'clinic_id', 'menu_id'];
+          },
+          {
+            foreignKeyName: 'reservation_acquisition_attri_priority_consent_id_clinic_i_fkey';
+            columns: ['priority_consent_id', 'clinic_id'];
+            isOneToOne: false;
+            referencedRelation: 'yoi_salon_listing_consents';
+            referencedColumns: ['id', 'clinic_id'];
+          },
+          {
+            foreignKeyName: 'reservation_acquisition_attributi_reservation_id_clinic_id_fkey';
+            columns: ['reservation_id', 'clinic_id'];
+            isOneToOne: false;
+            referencedRelation: 'reservation_list_view';
+            referencedColumns: ['id', 'clinic_id'];
+          },
+          {
+            foreignKeyName: 'reservation_acquisition_attributi_reservation_id_clinic_id_fkey';
+            columns: ['reservation_id', 'clinic_id'];
+            isOneToOne: false;
+            referencedRelation: 'reservations';
+            referencedColumns: ['id', 'clinic_id'];
+          },
+        ];
+      };
       reservation_history: {
         Row: {
           action: string;
@@ -7267,6 +7348,148 @@ export type Database = {
           },
         ];
       };
+      yoi_salon_listing_consents: {
+        Row: {
+          clinic_id: string;
+          evidence_id: string;
+          granted_at: string;
+          id: string;
+          menu_id: string | null;
+          owner_id: string;
+          public_label: string | null;
+          purpose: string;
+          revoked_at: string | null;
+          terms_version: string;
+        };
+        Insert: {
+          clinic_id: string;
+          evidence_id: string;
+          granted_at: string;
+          id?: string;
+          menu_id?: string | null;
+          owner_id: string;
+          public_label?: string | null;
+          purpose: string;
+          revoked_at?: string | null;
+          terms_version: string;
+        };
+        Update: {
+          clinic_id?: string;
+          evidence_id?: string;
+          granted_at?: string;
+          id?: string;
+          menu_id?: string | null;
+          owner_id?: string;
+          public_label?: string | null;
+          purpose?: string;
+          revoked_at?: string | null;
+          terms_version?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'yoi_salon_listing_consents_clinic_id_fkey';
+            columns: ['clinic_id'];
+            isOneToOne: false;
+            referencedRelation: 'yoi_salon_listings';
+            referencedColumns: ['clinic_id'];
+          },
+          {
+            foreignKeyName: 'yoi_salon_listing_consents_menu_id_clinic_id_fkey';
+            columns: ['menu_id', 'clinic_id'];
+            isOneToOne: false;
+            referencedRelation: 'menus';
+            referencedColumns: ['id', 'clinic_id'];
+          },
+        ];
+      };
+      yoi_salon_listing_menus: {
+        Row: {
+          clinic_id: string;
+          consent_id: string;
+          menu_id: string;
+          published: boolean;
+        };
+        Insert: {
+          clinic_id: string;
+          consent_id: string;
+          menu_id: string;
+          published?: boolean;
+        };
+        Update: {
+          clinic_id?: string;
+          consent_id?: string;
+          menu_id?: string;
+          published?: boolean;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'yoi_salon_listing_menus_clinic_id_fkey';
+            columns: ['clinic_id'];
+            isOneToOne: false;
+            referencedRelation: 'yoi_salon_listings';
+            referencedColumns: ['clinic_id'];
+          },
+          {
+            foreignKeyName: 'yoi_salon_listing_menus_consent_id_clinic_id_menu_id_fkey';
+            columns: ['consent_id', 'clinic_id', 'menu_id'];
+            isOneToOne: false;
+            referencedRelation: 'yoi_salon_listing_consents';
+            referencedColumns: ['id', 'clinic_id', 'menu_id'];
+          },
+          {
+            foreignKeyName: 'yoi_salon_listing_menus_menu_id_clinic_id_fkey';
+            columns: ['menu_id', 'clinic_id'];
+            isOneToOne: false;
+            referencedRelation: 'menus';
+            referencedColumns: ['id', 'clinic_id'];
+          },
+        ];
+      };
+      yoi_salon_listings: {
+        Row: {
+          booking_enabled: boolean;
+          clinic_id: string;
+          display_policy: string;
+          owner_evidence_id: string;
+          published: boolean;
+          verified_at: string;
+          verified_owner_id: string;
+        };
+        Insert: {
+          booking_enabled?: boolean;
+          clinic_id: string;
+          display_policy: string;
+          owner_evidence_id: string;
+          published?: boolean;
+          verified_at: string;
+          verified_owner_id: string;
+        };
+        Update: {
+          booking_enabled?: boolean;
+          clinic_id?: string;
+          display_policy?: string;
+          owner_evidence_id?: string;
+          published?: boolean;
+          verified_at?: string;
+          verified_owner_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'yoi_salon_listings_clinic_id_fkey';
+            columns: ['clinic_id'];
+            isOneToOne: true;
+            referencedRelation: 'clinic_hierarchy';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'yoi_salon_listings_clinic_id_fkey';
+            columns: ['clinic_id'];
+            isOneToOne: true;
+            referencedRelation: 'clinics';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
     };
     Views: {
       clinic_hierarchy: {
@@ -7829,6 +8052,16 @@ export type Database = {
           updated_at: string;
         }[];
       };
+      create_yoi_booking_v1: {
+        Args: {
+          p_booking: Json;
+          p_claims: Json;
+          p_clinic: string;
+          p_digest: string;
+          p_key: string;
+        };
+        Returns: Json;
+      };
       custom_access_token_hook: { Args: { event: Json }; Returns: Json };
       decrypt_mfa_secret: { Args: { encrypted_text: string }; Returns: string };
       decrypt_patient_data: {
@@ -7980,6 +8213,16 @@ export type Database = {
       get_sibling_clinic_ids: {
         Args: { clinic_id: string };
         Returns: string[];
+      };
+      get_yoi_booking_replay_v1: {
+        Args: {
+          p_claims: Json;
+          p_clinic: string;
+          p_digest: string;
+          p_generation?: string;
+          p_key: string;
+        };
+        Returns: Json;
       };
       is_admin: { Args: never; Returns: boolean };
       jwt_clinic_id: { Args: never; Returns: string };
@@ -8270,6 +8513,22 @@ export type Database = {
         Returns: Json;
       };
       user_role: { Args: never; Returns: string };
+      yoi_booking_access_v1: {
+        Args: { p_claims: Json; p_clinic: string; p_menu: string };
+        Returns: boolean;
+      };
+      yoi_booking_catalog_v1: {
+        Args: { p_clinic: string; p_menu?: string };
+        Returns: {
+          clinic_id: string;
+          clinic_name: string;
+          display_policy: string;
+          duration_minutes: number;
+          menu_id: string;
+          menu_name: string;
+          price: number;
+        }[];
+      };
     };
     Enums: {
       [_ in never]: never;

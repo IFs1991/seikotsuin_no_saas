@@ -30,6 +30,12 @@ select jsonb_build_object(
   'public_rpc', (select jsonb_agg(jsonb_build_object('name',oid::regprocedure::text,'service_role',has_function_privilege('service_role',oid,'execute'),'anon',has_function_privilege('anon',oid,'execute'),'authenticated',has_function_privilege('authenticated',oid,'execute')) order by proname) from pg_proc where pronamespace='public'::regnamespace and proname in ('create_public_reservation_v1','get_public_booking_replay_v1','claim_priced_staff_availability_v1','public_booking_candidates_v1'))
 );
 '@
+$yoiCatalog = @'
+select jsonb_build_object(
+  'yoi_tables', (select jsonb_agg(jsonb_build_object('name',c.relname,'rls',c.relrowsecurity,'constraints',(select jsonb_agg(pg_get_constraintdef(oid) order by conname) from pg_constraint where conrelid=c.oid),'indexes',(select jsonb_agg(indexdef order by indexname) from pg_indexes where schemaname='public' and tablename=c.relname)) order by c.relname) from pg_class c where c.relnamespace='public'::regnamespace and c.relname in ('yoi_salon_listings','yoi_salon_listing_menus','yoi_salon_listing_consents','reservation_acquisition_attributions')),
+  'yoi_rpc', (select jsonb_agg(jsonb_build_object('name',oid::regprocedure::text,'service_role',has_function_privilege('service_role',oid,'execute'),'anon',has_function_privilege('anon',oid,'execute'),'authenticated',has_function_privilege('authenticated',oid,'execute')) order by proname) from pg_proc where pronamespace='public'::regnamespace and proname in ('yoi_booking_catalog_v1','yoi_booking_access_v1','create_yoi_booking_v1','get_yoi_booking_replay_v1'))
+);
+'@
 try {
   Start-LabContainer $name @('--network','none','-e','POSTGRES_PASSWORD=isolated-fixture-only','-v',("${schema}:/os:ro"),'public.ecr.aws/supabase/postgres:17.6.1.165')
   $started += $name
@@ -41,6 +47,7 @@ try {
 
   $files = Get-ChildItem -LiteralPath (Join-Path $schema 'migrations') -Filter '*.sql' | Sort-Object Name
   $atomic = '20261207092313_public_booking_atomic_v1'
+  $yoi = '20261207100007_yoi_booking_acquisition_v1'
   $commands = @(
     'create schema if not exists supabase_migrations;',
     'create table if not exists supabase_migrations.schema_migrations(version text primary key,name text,statements text[]);'
@@ -50,16 +57,18 @@ try {
     $version = $Matches[1]
     $title = $Matches[2]
     if ($file.BaseName -eq $atomic) { $commands += @('\echo CATALOG BEFORE #200', $catalog) }
+    if ($file.BaseName -eq $yoi) { $commands += @('\echo CATALOG BEFORE #201', $yoiCatalog) }
     $commands += "\i /os/migrations/$($file.Name)"
     $commands += 'reset search_path; reset check_function_bodies;'
     $commands += "insert into supabase_migrations.schema_migrations(version,name) values ('$version','$title');"
     if ($file.BaseName -eq $atomic) { $commands += @('\echo CATALOG AFTER #200', $catalog) }
+    if ($file.BaseName -eq $yoi) { $commands += @('\echo CATALOG AFTER #201', $yoiCatalog) }
   }
   $commands += 'create extension if not exists pgtap with schema extensions;'
   $commands += '\i /os/seed.sql'
   $schemaResult = @($commands | docker exec -i $name psql -XqtA -U postgres -v ON_ERROR_STOP=1)
   if ($LASTEXITCODE -ne 0) { throw 'Migration replay failed' }
-  $schemaResult | Select-String '^(CATALOG (BEFORE|AFTER)|\{.*"receipt_rls")' | ForEach-Object { $_.Line }
+  $schemaResult | Select-String '^(CATALOG (BEFORE|AFTER)|\{.*"(receipt_rls|yoi_tables)")' | ForEach-Object { $_.Line }
   Write-Output "PASS migrations $($files.Count) and local seed"
 
   $cases = (Get-ChildItem -LiteralPath (Join-Path $schema 'tests') -Filter '*.sql' | Sort-Object Name).BaseName
@@ -79,7 +88,7 @@ try {
   Start-LabContainer "$name-rest" @('--network',$net,'-e','PGRST_DB_SCHEMAS=public','-e','PGRST_DB_ANON_ROLE=anon','-e','PGRST_JWT_SECRET=booking-200-isolated-synthetic-test-value','-e','PGRST_DB_URI=postgres://authenticator:isolated-fixture-only@127.0.0.1:5432/postgres','public.ecr.aws/supabase/postgrest:v14.17')
   $started += "$name-rest"
   Wait-Lab @('curl','-fsS','http://127.0.0.1:3000/')
-  node (Join-Path $PSScriptRoot 'verify-public-booking-races.mjs') $name --recovery
+  node (Join-Path $PSScriptRoot 'verify-public-booking-races.mjs') $name --yoi --recovery
   if ($LASTEXITCODE -ne 0) { throw 'PostgREST acceptance failed' }
 } finally {
   [array]::Reverse($started)

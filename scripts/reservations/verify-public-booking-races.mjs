@@ -211,30 +211,25 @@ console.log(
   'PASS PG17/PostgREST role denial, parallel replay, occupied slot, auto assignment, buffer, blocks, shift and atomic counts'
 );
 
-if (process.argv.includes('--recovery')) {
-  assert.ok(newLab, 'Recovery requires a new isolated #200 lab');
-  const writers = [
-    'public.create_public_reservation_v1(uuid,text,text,jsonb)',
-    'public.claim_priced_staff_availability_v1(uuid,uuid,uuid,text,uuid,uuid,timestamptz,timestamptz,text,text,boolean,jsonb,uuid,numeric)',
-  ];
-  const tables = [
-    'public_booking_requests',
-    'reservations',
-    'customers',
-    'reservation_notifications',
-    'email_outbox',
-  ];
-  const snapshot = () =>
-    sql(
-      'select ' +
-        tables
-          .map(
-            table =>
-              `(select md5(string_agg(row_value, ',' order by row_value)) from (select to_jsonb(t)::text as row_value from public.${table} t where clinic_id='${clinic}') rows)`
-          )
-          .join(',')
-    );
-  const before = await snapshot();
+const protectedTables = [
+  'public_booking_requests',
+  'reservations',
+  'customers',
+  'reservation_notifications',
+  'email_outbox',
+];
+const snapshot = tables =>
+  sql(
+    'select ' +
+      tables
+        .map(
+          table =>
+            `(select md5(string_agg(row_value, ',' order by row_value)) from (select to_jsonb(t)::text as row_value from public.${table} t where clinic_id='${clinic}') rows)`
+        )
+        .join(',')
+  );
+async function rollback(file) {
+  assert.ok(newLab, 'Recovery requires a new isolated lab');
   await run(
     [
       'psql',
@@ -244,18 +239,142 @@ if (process.argv.includes('--recovery')) {
       '-v',
       'ON_ERROR_STOP=1',
       '-f',
-      '/os/rollbacks/20261207092313_public_booking_atomic_v1.sql',
+      '/os/rollbacks/' + file + '.sql',
     ],
     ''
   );
-  for (const signature of writers) {
+}
+async function checkGrants(signatures, expected) {
+  for (const signature of signatures) {
     assert.equal(
       await sql(
         `select has_function_privilege('service_role','${signature}','execute')`
       ),
-      'f'
+      expected
     );
   }
+}
+async function restoreGrants(signatures) {
+  await sql(
+    'grant execute on function ' + signatures.join(',') + ' to service_role;'
+  );
+  await checkGrants(signatures, 't');
+}
+if (process.argv.includes('--yoi')) {
+  const owner = randomUUID(),
+    consent = randomUUID(),
+    jti = randomUUID();
+  await sql(`insert into public.yoi_salon_listings values ('${clinic}','${owner}',gen_random_uuid(),now(),true,true,'restricted_catalog');
+    insert into public.yoi_salon_listing_consents(id,clinic_id,owner_id,purpose,menu_id,terms_version,evidence_id,granted_at,public_label)
+    values (gen_random_uuid(),'${clinic}','${owner}','listing',null,'1',gen_random_uuid(),now(),'Approved clinic'),
+    ('${consent}','${clinic}','${owner}','menu','${menu}','1',gen_random_uuid(),now(),'Approved menu');
+    insert into public.yoi_salon_listing_menus values ('${clinic}','${menu}','${consent}',true);`);
+  const handoff = {
+    cid: clinic,
+    mid: menu,
+    sid: second,
+    st: at(300),
+    qd: 30,
+    dp: 'restricted_catalog',
+    qp: null,
+    qn: null,
+    jti,
+    exp: Math.floor(Date.now() / 1000) + 900,
+    source: 'organic',
+    srf: 'web',
+  };
+  const request = { ...args(300, 'yoi-browser', second), p_claims: handoff };
+  for (const role of ['anon', 'authenticated']) {
+    assert.ok(
+      [401, 403, 404].includes(
+        (await post('create_yoi_booking_v1', request, role)).status
+      )
+    );
+  }
+  const responses = await Promise.all(
+    Array.from({ length: 5 }, () => post('create_yoi_booking_v1', request))
+  );
+  assert.ok(
+    responses.every(
+      r =>
+        r.status === 200 &&
+        r.data.menu_name === 'Approved menu' &&
+        r.data.clinic_name === 'Approved clinic'
+    ),
+    JSON.stringify(responses)
+  );
+  assert.equal(new Set(responses.map(r => r.data.reservation_id)).size, 1);
+  assert.equal(
+    (
+      await post('create_yoi_booking_v1', {
+        ...request,
+        p_key: hash('other-browser'),
+      })
+    ).data.code,
+    'YS002'
+  );
+  assert.equal(await counts(), '5|5|5');
+  assert.equal(
+    await sql(
+      `select count(*) from public.reservation_acquisition_attributions where clinic_id='${clinic}'`
+    ),
+    '1'
+  );
+
+  if (process.argv.includes('--recovery')) {
+    const signatures = [
+      'public.yoi_booking_catalog_v1(uuid,uuid)',
+      'public.yoi_booking_access_v1(uuid,uuid,jsonb)',
+      'public.create_yoi_booking_v1(uuid,text,text,jsonb,jsonb)',
+      'public.get_yoi_booking_replay_v1(uuid,text,text,jsonb,uuid)',
+    ];
+    const tables = [
+      ...protectedTables,
+      'yoi_salon_listings',
+      'yoi_salon_listing_menus',
+      'yoi_salon_listing_consents',
+      'reservation_acquisition_attributions',
+    ];
+    const before = await snapshot(tables);
+    await rollback('20261207100007_yoi_booking_acquisition_v1');
+    await checkGrants(signatures, 'f');
+    const stopped = await post('create_yoi_booking_v1', request);
+    assert.ok([401, 403, 404].includes(stopped.status));
+    const ordinaryReplay = await create(0, 'same');
+    assert.equal(ordinaryReplay.data.reservation_id, retained);
+    assert.equal(await snapshot(tables), before);
+    await restoreGrants(signatures);
+    const restored = await post('create_yoi_booking_v1', request);
+    assert.equal(restored.status, 200);
+    assert.equal(
+      restored.data.reservation_id,
+      responses[0].data.reservation_id
+    );
+    assert.equal(await snapshot(tables), before);
+    console.log(
+      'PASS #201 rollback: four Yoi RPC grants revoked/restored, OS replay and nine table snapshots preserved'
+    );
+  }
+  await sql(
+    `update public.yoi_salon_listings set published=false where clinic_id='${clinic}'`
+  );
+  assert.equal(
+    (await post('create_yoi_booking_v1', request)).data.code,
+    'YS010'
+  );
+  console.log(
+    'PASS PostgREST concurrent handoff, separate browser, consent labels and suspension'
+  );
+}
+
+if (process.argv.includes('--recovery')) {
+  const writers = [
+    'public.create_public_reservation_v1(uuid,text,text,jsonb)',
+    'public.claim_priced_staff_availability_v1(uuid,uuid,uuid,text,uuid,uuid,timestamptz,timestamptz,text,text,boolean,jsonb,uuid,numeric)',
+  ];
+  const before = await snapshot(protectedTables);
+  await rollback('20261207092313_public_booking_atomic_v1');
+  await checkGrants(writers, 'f');
   const replay = await post('get_public_booking_replay_v1', {
     p_clinic: clinic,
     p_key: hash('same'),
@@ -264,20 +383,10 @@ if (process.argv.includes('--recovery')) {
   assert.equal(replay.status, 200);
   assert.equal(replay.data.reservation_id, retained);
   assert.ok([401, 403, 404].includes((await create(0, 'same')).status));
-  assert.equal(await snapshot(), before);
-  await sql(
-    'grant execute on function ' + writers.join(',') + ' to service_role;'
-  );
-  for (const signature of writers) {
-    assert.equal(
-      await sql(
-        `select has_function_privilege('service_role','${signature}','execute')`
-      ),
-      't'
-    );
-  }
+  assert.equal(await snapshot(protectedTables), before);
+  await restoreGrants(writers);
   assert.equal((await create(0, 'same')).data.reservation_id, retained);
-  assert.equal(await snapshot(), before);
+  assert.equal(await snapshot(protectedTables), before);
   console.log(
     'PASS #200 rollback: two writer permissions revoked/restored, authorized replay and five table snapshots preserved'
   );
