@@ -297,13 +297,14 @@ function buildMockSupabase(overrides: Record<string, unknown> = {}) {
     },
     resources: {
       select: jest.fn((columns: string) => {
-        if (columns === 'id, display_order, created_at') {
+        if (columns.includes('display_order')) {
           return createThenableQuery({
             data: [
               {
                 id: VALID_RESOURCE_ID,
                 display_order: 1,
                 created_at: '2026-01-01T00:00:00.000Z',
+                nomination_fee: 0,
               },
             ],
             error: null,
@@ -374,6 +375,11 @@ function buildMockSupabase(overrides: Record<string, unknown> = {}) {
       }),
       update: jest.fn().mockReturnValue({
         eq: jest.fn().mockReturnThis(),
+      }),
+      delete: jest.fn().mockReturnValue({
+        eq: jest.fn().mockReturnValue({
+          eq: jest.fn().mockResolvedValue({ error: null }),
+        }),
       }),
     },
     reservations_insert: {
@@ -1246,6 +1252,661 @@ describe('POST /api/public/reservations', () => {
 
     expect(response.status).toBe(400);
     expect(data).toEqual({ success: false, error: 'Invalid JSON data' });
+  });
+
+  it('指名あり公開予約は検証済みメニュー価格＋担当者指名料をsnapshot保存しactual_priceは設定しない', async () => {
+    const supabase = buildMockSupabase({
+      resources: {
+        select: jest.fn((columns: string) => {
+          if (columns === 'name') {
+            return {
+              eq: jest.fn().mockReturnValue({
+                eq: jest.fn().mockReturnValue({
+                  maybeSingle: jest.fn().mockResolvedValue({
+                    data: { name: '山田先生' },
+                    error: null,
+                  }),
+                }),
+              }),
+            };
+          }
+          return {
+            eq: jest.fn().mockReturnThis(),
+            single: jest.fn().mockResolvedValue({
+              data: { id: VALID_RESOURCE_ID, nomination_fee: 1500 },
+              error: null,
+            }),
+          };
+        }),
+      },
+    });
+    setupClinicContext(supabase);
+
+    const response = await POST(
+      buildRequest({
+        ...buildValidBody(),
+        // クライアントからの改ざん金額は無視されること
+        price: 100,
+        staff_nomination_fee: 0,
+        actual_price: 100,
+      })
+    );
+    const data = await response.json();
+
+    expect(response.status).toBe(201);
+    expect(data.success).toBe(true);
+    const inserted = findReservationInsertPayload(supabase);
+    expect(inserted).toEqual(
+      expect.objectContaining({
+        clinic_id: VALID_CLINIC_ID,
+        menu_id: VALID_MENU_ID,
+        staff_id: VALID_RESOURCE_ID,
+        is_staff_requested: true,
+        price: 6500,
+        staff_nomination_fee: 1500,
+      })
+    );
+    expect(inserted).not.toHaveProperty('actual_price');
+  });
+
+  it('指名なし(resource_id=any)は割当スタッフに指名料があってもprice=5000・staff_nomination_fee=0を保存する', async () => {
+    const supabase = buildMockSupabase({
+      resources: {
+        select: jest.fn((columns: string) => {
+          if (columns.includes('display_order')) {
+            return createThenableQuery({
+              data: [
+                {
+                  id: VALID_RESOURCE_ID,
+                  display_order: 1,
+                  created_at: '2026-01-01T00:00:00.000Z',
+                  nomination_fee: 1500,
+                },
+              ],
+              error: null,
+            });
+          }
+          return {
+            eq: jest.fn().mockReturnValue({
+              eq: jest.fn().mockReturnValue({
+                maybeSingle: jest.fn().mockResolvedValue({
+                  data: { name: '山田先生' },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }),
+      },
+    });
+    setupClinicContext(supabase);
+
+    const response = await POST(
+      buildRequest({
+        ...buildValidBody(),
+        resource_id: 'any',
+      })
+    );
+    const data = await response.json();
+
+    expect(response.status).toBe(201);
+    expect(data.success).toBe(true);
+    const inserted = findReservationInsertPayload(supabase);
+    expect(inserted).toEqual(
+      expect.objectContaining({
+        staff_id: VALID_RESOURCE_ID,
+        is_staff_requested: false,
+        price: 5000,
+        staff_nomination_fee: 0,
+      })
+    );
+    expect(inserted).not.toHaveProperty('actual_price');
+  });
+
+  it('自動割当初回が23P01競合した場合、再試行で最終割当スタッフ条件の料金snapshot(price=5000, staff_nomination_fee=0)を保存する', async () => {
+    const secondResourceId = '00000000-0000-0000-0000-000000000302';
+    let insertAttempt = 0;
+    const insertCalls: unknown[] = [];
+
+    const supabase = buildMockSupabase({
+      resources: {
+        select: jest.fn((columns: string) => {
+          if (columns.includes('display_order')) {
+            return createThenableQuery({
+              data: [
+                {
+                  id: VALID_RESOURCE_ID,
+                  display_order: 1,
+                  created_at: '2026-01-01T00:00:00.000Z',
+                  nomination_fee: 1500,
+                },
+                {
+                  id: secondResourceId,
+                  display_order: 2,
+                  created_at: '2026-01-02T00:00:00.000Z',
+                  nomination_fee: 2000,
+                },
+              ],
+              error: null,
+            });
+          }
+          return {
+            eq: jest.fn().mockReturnValue({
+              eq: jest.fn().mockReturnValue({
+                maybeSingle: jest.fn().mockResolvedValue({
+                  data: { name: '佐藤先生' },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }),
+      },
+    });
+
+    const baseFrom = supabase.from.getMockImplementation()!;
+    supabase.from.mockImplementation((table: string) => {
+      if (table === 'reservations') {
+        return {
+          select: jest.fn().mockReturnValue({
+            eq: jest.fn().mockReturnThis(),
+            in: jest.fn().mockReturnThis(),
+            lt: jest.fn().mockReturnThis(),
+            gte: jest.fn().mockReturnThis(),
+            gt: jest.fn().mockReturnThis(),
+            not: jest.fn().mockResolvedValue({
+              data: [],
+              count: 0,
+              error: null,
+            }),
+          }),
+          insert: jest.fn((payload: unknown) => {
+            insertAttempt += 1;
+            insertCalls.push(payload);
+            return {
+              select: jest.fn().mockReturnValue({
+                single: jest.fn().mockResolvedValue(
+                  insertAttempt === 1
+                    ? {
+                        data: null,
+                        error: {
+                          code: '23P01',
+                          message:
+                            'conflicting key value violates exclusion constraint "reservations_no_overlap"',
+                        },
+                      }
+                    : {
+                        data: {
+                          id: VALID_RESERVATION_ID,
+                          start_time: '2026-07-10T01:00:00.000Z',
+                          end_time: '2026-07-10T02:00:00.000Z',
+                          status: 'unconfirmed',
+                          updated_at: '2026-07-05T00:00:00.000Z',
+                        },
+                        error: null,
+                      }
+                ),
+              }),
+            };
+          }),
+        };
+      }
+      return baseFrom(table);
+    });
+    setupClinicContext(supabase);
+
+    const response = await POST(
+      buildRequest({
+        ...buildValidBody(),
+        resource_id: 'any',
+      })
+    );
+    const data = await response.json();
+
+    expect(response.status).toBe(201);
+    expect(data.success).toBe(true);
+    expect(data.data.resource_id).toBe(secondResourceId);
+    expect(insertCalls).toHaveLength(2);
+    expect(insertCalls[1]).toEqual(
+      expect.objectContaining({
+        staff_id: secondResourceId,
+        is_staff_requested: false,
+        price: 5000,
+        staff_nomination_fee: 0,
+      })
+    );
+    expect(insertCalls[1]).not.toHaveProperty('actual_price');
+    const customerTable = supabase.from.mock.results.find(
+      (result, index) =>
+        supabase.from.mock.calls[index]?.[0] === 'customers' &&
+        result.type === 'return'
+    )?.value;
+    expect(
+      isCustomerTableMock(customerTable)
+        ? customerTable.delete?.mock.calls.length
+        : 0
+    ).toBe(0);
+  });
+
+  it('自動割当再試行がSlotConflictErrorで失敗した場合は新規顧客をrollbackし409を返す', async () => {
+    const secondResourceId = '00000000-0000-0000-0000-000000000302';
+    const customerDeleteEqClinic = jest.fn().mockResolvedValue({ error: null });
+    const customerDeleteEqId = jest.fn().mockReturnValue({
+      eq: customerDeleteEqClinic,
+    });
+    const customerDelete = jest.fn().mockReturnValue({
+      eq: customerDeleteEqId,
+    });
+
+    const supabase = buildMockSupabase({
+      resources: {
+        select: jest.fn((columns: string) => {
+          if (columns.includes('display_order')) {
+            return createThenableQuery({
+              data: [
+                {
+                  id: VALID_RESOURCE_ID,
+                  display_order: 1,
+                  created_at: '2026-01-01T00:00:00.000Z',
+                  nomination_fee: 1000,
+                },
+                {
+                  id: secondResourceId,
+                  display_order: 2,
+                  created_at: '2026-01-02T00:00:00.000Z',
+                  nomination_fee: 2000,
+                },
+              ],
+              error: null,
+            });
+          }
+          return {
+            eq: jest.fn().mockReturnValue({
+              eq: jest.fn().mockReturnValue({
+                maybeSingle: jest.fn().mockResolvedValue({
+                  data: { name: '佐藤先生' },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }),
+      },
+      customers: {
+        select: jest.fn().mockReturnValue({
+          eq: jest.fn().mockReturnThis(),
+          limit: jest.fn().mockReturnThis(),
+          maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
+        }),
+        insert: jest.fn().mockReturnValue({
+          select: jest.fn().mockReturnValue({
+            single: jest.fn().mockResolvedValue({
+              data: { id: VALID_CUSTOMER_ID },
+              error: null,
+            }),
+          }),
+        }),
+        delete: customerDelete,
+      },
+      reservations_insert: {
+        select: jest.fn().mockReturnValue({
+          single: jest.fn().mockResolvedValue({
+            data: null,
+            error: {
+              code: '23P01',
+              message:
+                'conflicting key value violates exclusion constraint "reservations_no_overlap"',
+            },
+          }),
+        }),
+      },
+    });
+    setupClinicContext(supabase);
+
+    const response = await POST(
+      buildRequest({
+        ...buildValidBody(),
+        resource_id: 'any',
+      })
+    );
+    const data = await response.json();
+
+    expect(response.status).toBe(409);
+    expect(data.success).toBe(false);
+    expect(customerDelete).toHaveBeenCalledTimes(1);
+    expect(customerDeleteEqId).toHaveBeenCalledWith('id', VALID_CUSTOMER_ID);
+    expect(customerDeleteEqClinic).toHaveBeenCalledWith(
+      'clinic_id',
+      VALID_CLINIC_ID
+    );
+  });
+
+  it('自動割当再試行がReservationCreateErrorで失敗した場合は新規顧客をrollbackし500を返す', async () => {
+    const secondResourceId = '00000000-0000-0000-0000-000000000302';
+    const customerDeleteEqClinic = jest.fn().mockResolvedValue({ error: null });
+    const customerDeleteEqId = jest.fn().mockReturnValue({
+      eq: customerDeleteEqClinic,
+    });
+    const customerDelete = jest.fn().mockReturnValue({
+      eq: customerDeleteEqId,
+    });
+    let insertAttempt = 0;
+
+    const supabase = buildMockSupabase({
+      resources: {
+        select: jest.fn((columns: string) => {
+          if (columns.includes('display_order')) {
+            return createThenableQuery({
+              data: [
+                {
+                  id: VALID_RESOURCE_ID,
+                  display_order: 1,
+                  created_at: '2026-01-01T00:00:00.000Z',
+                  nomination_fee: 1000,
+                },
+                {
+                  id: secondResourceId,
+                  display_order: 2,
+                  created_at: '2026-01-02T00:00:00.000Z',
+                  nomination_fee: 2000,
+                },
+              ],
+              error: null,
+            });
+          }
+          return {
+            eq: jest.fn().mockReturnValue({
+              eq: jest.fn().mockReturnValue({
+                maybeSingle: jest.fn().mockResolvedValue({
+                  data: { name: '佐藤先生' },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }),
+      },
+      customers: {
+        select: jest.fn().mockReturnValue({
+          eq: jest.fn().mockReturnThis(),
+          limit: jest.fn().mockReturnThis(),
+          maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
+        }),
+        insert: jest.fn().mockReturnValue({
+          select: jest.fn().mockReturnValue({
+            single: jest.fn().mockResolvedValue({
+              data: { id: VALID_CUSTOMER_ID },
+              error: null,
+            }),
+          }),
+        }),
+        delete: customerDelete,
+      },
+    });
+    const baseFrom = supabase.from.getMockImplementation()!;
+    supabase.from.mockImplementation((table: string) => {
+      if (table === 'reservations') {
+        return {
+          select: jest.fn().mockReturnValue({
+            eq: jest.fn().mockReturnThis(),
+            in: jest.fn().mockReturnThis(),
+            lt: jest.fn().mockReturnThis(),
+            gte: jest.fn().mockReturnThis(),
+            gt: jest.fn().mockReturnThis(),
+            not: jest.fn().mockResolvedValue({
+              data: [],
+              count: 0,
+              error: null,
+            }),
+          }),
+          insert: jest.fn(() => {
+            insertAttempt += 1;
+            return {
+              select: jest.fn().mockReturnValue({
+                single: jest.fn().mockResolvedValue(
+                  insertAttempt === 1
+                    ? {
+                        data: null,
+                        error: {
+                          code: '23P01',
+                          message:
+                            'conflicting key value violates exclusion constraint',
+                        },
+                      }
+                    : {
+                        data: null,
+                        error: { message: 'retry db insert failure' },
+                      }
+                ),
+              }),
+            };
+          }),
+        };
+      }
+      return baseFrom(table);
+    });
+    setupClinicContext(supabase);
+
+    const response = await POST(
+      buildRequest({
+        ...buildValidBody(),
+        resource_id: 'any',
+      })
+    );
+    const data = await response.json();
+
+    expect(response.status).toBe(500);
+    expect(data.success).toBe(false);
+    expect(customerDelete).toHaveBeenCalledTimes(1);
+    expect(customerDeleteEqId).toHaveBeenCalledWith('id', VALID_CUSTOMER_ID);
+    expect(customerDeleteEqClinic).toHaveBeenCalledWith(
+      'clinic_id',
+      VALID_CLINIC_ID
+    );
+  });
+
+  it('初回予約INSERTのReservationCreateError時に新規顧客をrollbackし500を返す', async () => {
+    const customerDeleteEqClinic = jest.fn().mockResolvedValue({ error: null });
+    const customerDeleteEqId = jest.fn().mockReturnValue({
+      eq: customerDeleteEqClinic,
+    });
+    const customerDelete = jest.fn().mockReturnValue({
+      eq: customerDeleteEqId,
+    });
+
+    const supabase = buildMockSupabase({
+      customers: {
+        select: jest.fn().mockReturnValue({
+          eq: jest.fn().mockReturnThis(),
+          limit: jest.fn().mockReturnThis(),
+          maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
+        }),
+        insert: jest.fn().mockReturnValue({
+          select: jest.fn().mockReturnValue({
+            single: jest.fn().mockResolvedValue({
+              data: { id: VALID_CUSTOMER_ID },
+              error: null,
+            }),
+          }),
+        }),
+        delete: customerDelete,
+      },
+      reservations_insert: {
+        select: jest.fn().mockReturnValue({
+          single: jest.fn().mockResolvedValue({
+            data: null,
+            error: { message: 'insert failed' },
+          }),
+        }),
+      },
+    });
+    setupClinicContext(supabase);
+
+    const response = await POST(buildRequest(buildValidBody()));
+    const data = await response.json();
+
+    expect(response.status).toBe(500);
+    expect(data.success).toBe(false);
+    expect(customerDelete).toHaveBeenCalledTimes(1);
+    expect(customerDeleteEqId).toHaveBeenCalledWith('id', VALID_CUSTOMER_ID);
+    expect(customerDeleteEqClinic).toHaveBeenCalledWith(
+      'clinic_id',
+      VALID_CLINIC_ID
+    );
+  });
+
+  it('初回予約作成で想定外エラーが発生した場合も新規顧客をrollbackし500を返す', async () => {
+    mockVerifyLineIdTokenForClinic.mockResolvedValue({
+      ok: true,
+      credentialGenerationId: '22222222-2222-4222-8222-222222222222',
+      lineUserId: 'Uline-user-001',
+      displayName: 'LINE 太郎',
+      audience: '2000000001',
+    });
+    mockCreateStaffAvailabilityReservation.mockRejectedValue(
+      new Error('unexpected rpc timeout')
+    );
+
+    const customerDeleteEqClinic = jest.fn().mockResolvedValue({ error: null });
+    const customerDeleteEqId = jest.fn().mockReturnValue({
+      eq: customerDeleteEqClinic,
+    });
+    const customerDelete = jest.fn().mockReturnValue({
+      eq: customerDeleteEqId,
+    });
+
+    const supabase = buildMockSupabase({
+      customers: {
+        select: jest.fn().mockReturnValue({
+          eq: jest.fn().mockReturnThis(),
+          limit: jest.fn().mockReturnThis(),
+          maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
+        }),
+        insert: jest.fn().mockReturnValue({
+          select: jest.fn().mockReturnValue({
+            single: jest.fn().mockResolvedValue({
+              data: { id: VALID_CUSTOMER_ID },
+              error: null,
+            }),
+          }),
+        }),
+        delete: customerDelete,
+      },
+    });
+    setupClinicContext(supabase);
+
+    const response = await POST(
+      buildRequest({
+        ...buildValidBody(),
+        availability_event_id: VALID_AVAILABILITY_EVENT_ID,
+        line_id_token: 'line-id-token-001',
+      })
+    );
+    const data = await response.json();
+
+    expect(response.status).toBe(500);
+    expect(data.success).toBe(false);
+    expect(customerDelete).toHaveBeenCalledTimes(1);
+    expect(customerDeleteEqId).toHaveBeenCalledWith('id', VALID_CUSTOMER_ID);
+    expect(customerDeleteEqClinic).toHaveBeenCalledWith(
+      'clinic_id',
+      VALID_CLINIC_ID
+    );
+  });
+
+  it('availability_event_id付き有効LINE予約は原子的claim RPCへ委譲し201を返す', async () => {
+    mockVerifyLineIdTokenForClinic.mockResolvedValue({
+      ok: true,
+      credentialGenerationId: '22222222-2222-4222-8222-222222222222',
+      lineUserId: 'Uline-user-001',
+      displayName: 'LINE 太郎',
+      audience: '2000000001',
+    });
+    mockCreateStaffAvailabilityReservation.mockResolvedValue({
+      id: VALID_RESERVATION_ID,
+      start_time: '2026-07-10T01:00:00.000Z',
+      end_time: '2026-07-10T02:00:00.000Z',
+      status: 'unconfirmed',
+      updated_at: '2026-07-05T00:00:00.000Z',
+    });
+
+    const supabase = buildMockSupabase();
+    setupClinicContext(supabase);
+
+    const response = await POST(
+      buildRequest({
+        ...buildValidBody(),
+        availability_event_id: VALID_AVAILABILITY_EVENT_ID,
+        line_id_token: 'line-id-token-001',
+      })
+    );
+    const data = await response.json();
+
+    expect(response.status).toBe(201);
+    expect(data.success).toBe(true);
+    expect(data.data.reservation_id).toBe(VALID_RESERVATION_ID);
+    expect(mockCreateStaffAvailabilityReservation).toHaveBeenCalledWith(
+      { source: 'crm-test-client' },
+      {
+        clinicId: VALID_CLINIC_ID,
+        eventId: VALID_AVAILABILITY_EVENT_ID,
+        customerId: VALID_CUSTOMER_ID,
+        lineUserId: 'Uline-user-001',
+        menuId: VALID_MENU_ID,
+        staffId: VALID_RESOURCE_ID,
+        startTime: '2026-07-10T01:00:00.000Z',
+        endTime: '2026-07-10T02:00:00.000Z',
+        notes: null,
+        intakeResponses: [],
+        campaignId: null,
+      }
+    );
+    expect(findReservationInsertPayload(supabase)).toBeNull();
+  });
+
+  it('メニュー料金が未設定(null)の場合は無料とみなさず404で拒否し顧客を作成しない', async () => {
+    const customerInsert = jest.fn();
+    const supabase = buildMockSupabase({
+      menus: {
+        select: jest.fn().mockReturnValue({
+          eq: jest.fn().mockReturnValue({
+            eq: jest.fn().mockReturnValue({
+              eq: jest.fn().mockReturnValue({
+                eq: jest.fn().mockReturnValue({
+                  eq: jest.fn().mockReturnValue({
+                    single: jest.fn().mockResolvedValue({
+                      data: {
+                        id: VALID_MENU_ID,
+                        name: '料金未設定メニュー',
+                        duration_minutes: 60,
+                        price: null,
+                      },
+                      error: null,
+                    }),
+                  }),
+                }),
+              }),
+            }),
+          }),
+        }),
+      },
+      customers: {
+        select: jest.fn().mockReturnValue({
+          eq: jest.fn().mockReturnThis(),
+          limit: jest.fn().mockReturnThis(),
+          maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
+        }),
+        insert: customerInsert,
+      },
+    });
+    setupClinicContext(supabase);
+
+    const response = await POST(buildRequest(buildValidBody()));
+    const data = await response.json();
+
+    expect(response.status).toBe(404);
+    expect(data.success).toBe(false);
+    expect(customerInsert).not.toHaveBeenCalled();
   });
 });
 
