@@ -36,6 +36,42 @@ select jsonb_build_object(
   'yoi_rpc', (select jsonb_agg(jsonb_build_object('name',oid::regprocedure::text,'service_role',has_function_privilege('service_role',oid,'execute'),'anon',has_function_privilege('anon',oid,'execute'),'authenticated',has_function_privilege('authenticated',oid,'execute')) order by proname) from pg_proc where pronamespace='public'::regnamespace and proname in ('yoi_booking_catalog_v1','yoi_booking_access_v1','create_yoi_booking_v1','get_yoi_booking_replay_v1'))
 );
 '@
+$feeCatalog = @'
+select jsonb_build_object(
+  'fee_tables', (select jsonb_agg(jsonb_build_object('name',c.relname,'rls',c.relrowsecurity,
+    'select_service',has_table_privilege('service_role',c.oid,'select'),
+    'write_service',has_table_privilege('service_role',c.oid,'insert,update,delete,truncate'),
+    'indexes',(select jsonb_agg(indexname order by indexname) from pg_indexes where schemaname='public' and tablename=c.relname)) order by c.relname)
+    from pg_class c where c.relnamespace='public'::regnamespace and c.relname in
+    ('booking_confirmation_events','booking_fee_policies','booking_contract_evidence','booking_fee_evaluations')),
+  'fee_rpc', (select jsonb_build_object('name',oid::regprocedure::text,'service_role',has_function_privilege('service_role',oid,'execute'),
+    'anon',has_function_privilege('anon',oid,'execute'),'authenticated',has_function_privilege('authenticated',oid,'execute'))
+    from pg_proc where pronamespace='public'::regnamespace and proname='evaluate_booking_fee_v1'),
+  'fee_trigger', (select count(*) from pg_trigger where tgname='booking_first_confirmation_v1' and tgenabled='O')
+);
+'@
+$legacyFixture = @'
+select gen_random_uuid() as legacy_clinic, gen_random_uuid() as legacy_menu, gen_random_uuid() as legacy_staff,
+       gen_random_uuid() as legacy_customer, gen_random_uuid() as legacy_reservation \gset
+insert into public.clinics(id,name) values(:'legacy_clinic','Synthetic legacy clinic');
+insert into public.menus(id,clinic_id,name,price,duration_minutes) values(:'legacy_menu',:'legacy_clinic','Synthetic legacy menu',5000,30);
+insert into public.resources(id,clinic_id,type,name) values(:'legacy_staff',:'legacy_clinic','staff','Synthetic legacy resource');
+insert into public.customers(id,clinic_id,name,phone) values(:'legacy_customer',:'legacy_clinic','Synthetic legacy customer','000');
+insert into public.reservations(id,clinic_id,menu_id,staff_id,customer_id,start_time,end_time,status)
+  values(:'legacy_reservation',:'legacy_clinic',:'legacy_menu',:'legacy_staff',:'legacy_customer',now()+interval '10 days',now()+interval '10 days 30 minutes','unconfirmed');
+'@
+$verifyLegacy = @'
+update public.reservations set status='confirmed' where clinic_id=:'legacy_clinic' and id=:'legacy_reservation';
+select ((select count(*) from public.reservations where id=:'legacy_reservation' and status='confirmed')=1
+  and not exists(select 1 from public.booking_confirmation_events where reservation_id=:'legacy_reservation')
+  and not exists(select 1 from app_private.booking_confirmation_cohort_v1 where reservation_id=:'legacy_reservation')) as legacy_excluded \gset
+\if :legacy_excluded
+\echo PASS #202 pre-migration reservation confirmed after migration without enrollment or fee event
+\else
+\echo FAIL #202 historical reservation enrolled
+\quit 1
+\endif
+'@
 try {
   Start-LabContainer $name @('--network','none','-e','POSTGRES_PASSWORD=isolated-fixture-only','-v',("${schema}:/os:ro"),'public.ecr.aws/supabase/postgres:17.6.1.165')
   $started += $name
@@ -48,6 +84,7 @@ try {
   $files = Get-ChildItem -LiteralPath (Join-Path $schema 'migrations') -Filter '*.sql' | Sort-Object Name
   $atomic = '20261207092313_public_booking_atomic_v1'
   $yoi = '20261207100007_yoi_booking_acquisition_v1'
+  $fees = '20261207101425_booking_confirmation_fees_v1'
   $commands = @(
     'create schema if not exists supabase_migrations;',
     'create table if not exists supabase_migrations.schema_migrations(version text primary key,name text,statements text[]);'
@@ -58,17 +95,20 @@ try {
     $title = $Matches[2]
     if ($file.BaseName -eq $atomic) { $commands += @('\echo CATALOG BEFORE #200', $catalog) }
     if ($file.BaseName -eq $yoi) { $commands += @('\echo CATALOG BEFORE #201', $yoiCatalog) }
+    if ($file.BaseName -eq $fees) { $commands += @('\echo CATALOG BEFORE #202', $feeCatalog, $legacyFixture) }
     $commands += "\i /os/migrations/$($file.Name)"
     $commands += 'reset search_path; reset check_function_bodies;'
     $commands += "insert into supabase_migrations.schema_migrations(version,name) values ('$version','$title');"
     if ($file.BaseName -eq $atomic) { $commands += @('\echo CATALOG AFTER #200', $catalog) }
     if ($file.BaseName -eq $yoi) { $commands += @('\echo CATALOG AFTER #201', $yoiCatalog) }
+    if ($file.BaseName -eq $fees) { $commands += @('\echo CATALOG AFTER #202', $feeCatalog, $verifyLegacy) }
   }
   $commands += 'create extension if not exists pgtap with schema extensions;'
   $commands += '\i /os/seed.sql'
   $schemaResult = @($commands | docker exec -i $name psql -XqtA -U postgres -v ON_ERROR_STOP=1)
   if ($LASTEXITCODE -ne 0) { throw 'Migration replay failed' }
-  $schemaResult | Select-String '^(CATALOG (BEFORE|AFTER)|\{.*"(receipt_rls|yoi_tables)")' | ForEach-Object { $_.Line }
+  $schemaResult | Select-String '^(CATALOG (BEFORE|AFTER)|PASS #202|\{.*"(receipt_rls|yoi_tables|fee_tables)")' | ForEach-Object { $_.Line }
+  if (-not ($schemaResult -match '^PASS #202 pre-migration')) { throw 'Missing historical booking check' }
   Write-Output "PASS migrations $($files.Count) and local seed"
 
   $cases = (Get-ChildItem -LiteralPath (Join-Path $schema 'tests') -Filter '*.sql' | Sort-Object Name).BaseName
@@ -88,7 +128,7 @@ try {
   Start-LabContainer "$name-rest" @('--network',$net,'-e','PGRST_DB_SCHEMAS=public','-e','PGRST_DB_ANON_ROLE=anon','-e','PGRST_JWT_SECRET=booking-200-isolated-synthetic-test-value','-e','PGRST_DB_URI=postgres://authenticator:isolated-fixture-only@127.0.0.1:5432/postgres','public.ecr.aws/supabase/postgrest:v14.17')
   $started += "$name-rest"
   Wait-Lab @('curl','-fsS','http://127.0.0.1:3000/')
-  node (Join-Path $PSScriptRoot 'verify-public-booking-races.mjs') $name --yoi --recovery
+  node (Join-Path $PSScriptRoot 'verify-public-booking-races.mjs') $name --yoi --fees --recovery
   if ($LASTEXITCODE -ne 0) { throw 'PostgREST acceptance failed' }
 } finally {
   [array]::Reverse($started)

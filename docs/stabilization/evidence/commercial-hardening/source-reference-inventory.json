@@ -7,10 +7,10 @@
     "clientModule records an explicit use-client directive, not the full import graph."
   ],
   "summary": {
-    "scannedSourceFiles": 695,
+    "scannedSourceFiles": 696,
     "catalogTables": 86,
     "catalogTablesWithLiteralReferences": 68,
-    "literalRpcNames": 46
+    "literalRpcNames": 47
   },
   "tables": [
     {
@@ -3809,6 +3809,16 @@
       ]
     },
     {
+      "name": "evaluate_booking_fee_v1",
+      "calls": [
+        {
+          "path": "src/lib/billing/booking-confirmation-evaluator.ts",
+          "line": 128,
+          "clientModule": false
+        }
+      ]
+    },
+    {
       "name": "expire_line_setup_sessions",
       "calls": [
         {
@@ -4101,6 +4111,36 @@
   ],
   "nonCatalogFromReferences": [
     {
+      "name": "booking_confirmation_events",
+      "calls": [
+        {
+          "path": "src/lib/billing/booking-confirmation-evaluator.ts",
+          "line": 96,
+          "clientModule": false
+        }
+      ]
+    },
+    {
+      "name": "booking_fee_evaluations",
+      "calls": [
+        {
+          "path": "src/lib/billing/booking-confirmation-evaluator.ts",
+          "line": 104,
+          "clientModule": false
+        }
+      ]
+    },
+    {
+      "name": "booking_fee_policies",
+      "calls": [
+        {
+          "path": "src/lib/billing/booking-confirmation-evaluator.ts",
+          "line": 53,
+          "clientModule": false
+        }
+      ]
+    },
+    {
       "name": "clinic_line_chat_settings",
       "calls": [
         {
@@ -4336,6 +4376,16 @@
         {
           "path": "src/lib/services/patient-analysis-service.ts",
           "line": 426,
+          "clientModule": false
+        }
+      ]
+    },
+    {
+      "name": "reservation_acquisition_attributions",
+      "calls": [
+        {
+          "path": "src/lib/billing/booking-confirmation-evaluator.ts",
+          "line": 66,
           "clientModule": false
         }
       ]
