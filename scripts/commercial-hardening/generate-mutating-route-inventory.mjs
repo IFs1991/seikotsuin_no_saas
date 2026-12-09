@@ -53,6 +53,7 @@ const CANONICAL_POLICY_EVIDENCE_CALLS = new Set([
   '@/lib/supabase/guards#ensureClinicAccess',
   '@/lib/billing/business-write#ensureScopedBusinessWriteAccess',
   '@/lib/billing/business-write#ensureBusinessWriteAccess',
+  '@/lib/billing/public-reservation-write#ensurePublicReservationWriteAccess',
   '@/lib/billing/internal-auth#requireBillingInternalRequest',
   '@/lib/line/public-my-page-auth#verifyPublicLineMyPageAuth',
   '@/lib/stripe/server#constructStripeWebhookEvent',
@@ -687,6 +688,18 @@ function semanticWriteMethodName(checker, call) {
       declarationPath.includes('/@supabase/') ||
       declarationPath.includes('/postgrest-js/')
   );
+  // PostgREST executes these catalog lookups as SQL read-only transactions.
+  if (
+    hasSupabaseDeclaration &&
+    methodName === 'rpc' &&
+    call.arguments.length === 3 &&
+    ts.isStringLiteral(call.arguments[0]) &&
+    ['yoi_booking_catalog_v1', 'yoi_booking_access_v1'].includes(
+      call.arguments[0].text
+    ) &&
+    /^\{\s*get\s*:\s*true\s*,?\s*\}$/.test(call.arguments[2].getText())
+  )
+    return undefined;
   return hasRepositoryDeclaration || hasSupabaseDeclaration
     ? methodName
     : undefined;
@@ -5879,6 +5892,8 @@ function collectApprovedEvidence(checker, startNode, sourceFile, observed) {
             [
               'create_public_reservation_v1',
               'get_public_booking_replay_v1',
+              'create_yoi_booking_v1',
+              'get_yoi_booking_replay_v1',
             ].includes(rpc.text)
           ) {
             const target = resolveStableStaticObjectProperty(
@@ -7722,6 +7737,21 @@ function collectApprovedEvidence(checker, startNode, sourceFile, observed) {
       }
       add('clinicScope', key, call, targetClinicId);
       add('billing', key, call);
+      return;
+    }
+
+    if (
+      key ===
+      '@/lib/billing/public-reservation-write#ensurePublicReservationWriteAccess'
+    ) {
+      if (
+        normalizePath(call.getSourceFile().fileName).endsWith(
+          '/src/app/api/public/reservations/route.ts'
+        ) &&
+        isApprovedAsyncThrowingGate(call)
+      ) {
+        add('billing', key, call);
+      }
       return;
     }
 

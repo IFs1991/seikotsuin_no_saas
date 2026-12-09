@@ -4,7 +4,7 @@
   "sourceRoot": "src/app/api",
   "policyStatus": "ENFORCED",
   "summary": {
-    "scannedRouteFiles": 160,
+    "scannedRouteFiles": 161,
     "mutationRouteFiles": 103,
     "mutationHandlers": 132,
     "methodCounts": {
@@ -9119,7 +9119,7 @@
       "method": "POST",
       "source": {
         "path": "src/app/api/public/reservations/route.ts",
-        "line": 112,
+        "line": 113,
         "exportKind": "function"
       },
       "executionPath": {
@@ -9130,9 +9130,7 @@
         "auth": [],
         "internalSecret": [],
         "clinicScope": [],
-        "billing": [
-          "business write helper"
-        ],
+        "billing": [],
         "validation": [
           "safeParse",
           "validation helper"
@@ -9161,7 +9159,7 @@
           "@/lib/supabase/scoped-admin#createPublicClinicContext"
         ],
         "billing": [
-          "@/lib/billing/business-write#ensureBusinessWriteAccess"
+          "@/lib/billing/public-reservation-write#ensurePublicReservationWriteAccess"
         ],
         "validation": [
           "AST schema.safeParse"

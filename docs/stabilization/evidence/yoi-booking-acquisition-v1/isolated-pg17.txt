@@ -1,0 +1,38 @@
+CATALOG BEFORE #201
+{"yoi_rpc": null, "yoi_tables": null}
+CATALOG AFTER #201
+{"yoi_rpc": [{"anon": false, "name": "create_yoi_booking_v1(uuid,text,text,jsonb,jsonb)", "service_role": true, "authenticated": false}, {"anon": false, "name": "get_yoi_booking_replay_v1(uuid,text,text,jsonb,uuid)", "service_role": true, "authenticated": false}, {"anon": false, "name": "yoi_booking_access_v1(uuid,uuid,jsonb)", "service_role": true, "authenticated": false}, {"anon": false, "name": "yoi_booking_catalog_v1(uuid,uuid)", "service_role": true, "authenticated": false}], "yoi_tables": [{"rls": true, "name": "reservation_acquisition_attributions", "indexes": ["CREATE INDEX acquisition_listing_consent_idx ON public.reservation_acquisition_attributions USING btree (listing_consent_id, clinic_id)", "CREATE INDEX acquisition_menu_consent_idx ON public.reservation_acquisition_attributions USING btree (menu_consent_id, clinic_id, menu_id)", "CREATE INDEX acquisition_priority_consent_idx ON public.reservation_acquisition_attributions USING btree (priority_consent_id, clinic_id) WHERE (priority_consent_id IS NOT NULL)", "CREATE INDEX acquisition_reservation_clinic_idx ON public.reservation_acquisition_attributions USING btree (reservation_id, clinic_id)", "CREATE UNIQUE INDEX reservation_acquisition_attributions_jti_key ON public.reservation_acquisition_attributions USING btree (jti)", "CREATE UNIQUE INDEX reservation_acquisition_attributions_pkey ON public.reservation_acquisition_attributions USING btree (reservation_id)"], "constraints": ["FOREIGN KEY (listing_consent_id, clinic_id) REFERENCES yoi_salon_listing_consents(id, clinic_id)", "FOREIGN KEY (menu_consent_id, clinic_id, menu_id) REFERENCES yoi_salon_listing_consents(id, clinic_id, menu_id)", "FOREIGN KEY (priority_consent_id, clinic_id) REFERENCES yoi_salon_listing_consents(id, clinic_id)", "FOREIGN KEY (reservation_id, clinic_id) REFERENCES reservations(id, clinic_id)", "CHECK ((((source = 'priority'::text) AND (priority_consent_id IS NOT NULL) AND (proposal_id IS NOT NULL) AND (length(TRIM(BOTH FROM proposal_version)) > 0) AND (proposal_version IS NOT NULL)) OR ((source = 'organic'::text) AND (priority_consent_id IS NULL) AND (proposal_id IS NULL) AND (proposal_version IS NULL))))", "CHECK (((length(jti) >= 16) AND (length(jti) <= 64)))", "UNIQUE (jti)", "PRIMARY KEY (reservation_id)", "CHECK ((source = ANY (ARRAY['organic'::text, 'priority'::text])))", "CHECK ((surface = ANY (ARRAY['chatgpt'::text, 'claude'::text, 'other_mcp'::text, 'web'::text])))"]}, {"rls": true, "name": "yoi_salon_listing_consents", "indexes": ["CREATE UNIQUE INDEX yoi_active_menu_consent ON public.yoi_salon_listing_consents USING btree (clinic_id, menu_id) WHERE ((revoked_at IS NULL) AND (purpose = 'menu'::text))", "CREATE UNIQUE INDEX yoi_active_store_consent ON public.yoi_salon_listing_consents USING btree (clinic_id, purpose) WHERE ((revoked_at IS NULL) AND (menu_id IS NULL))", "CREATE INDEX yoi_consents_menu_clinic_idx ON public.yoi_salon_listing_consents USING btree (menu_id, clinic_id) WHERE (menu_id IS NOT NULL)", "CREATE UNIQUE INDEX yoi_salon_listing_consents_id_clinic_id_key ON public.yoi_salon_listing_consents USING btree (id, clinic_id)", "CREATE UNIQUE INDEX yoi_salon_listing_consents_id_clinic_id_menu_id_key ON public.yoi_salon_listing_consents USING btree (id, clinic_id, menu_id)", "CREATE UNIQUE INDEX yoi_salon_listing_consents_pkey ON public.yoi_salon_listing_consents USING btree (id)"], "constraints": ["CHECK (((purpose = 'priority'::text) OR ((public_label IS NOT NULL) AND ((length(TRIM(BOTH FROM public_label)) >= 1) AND (length(TRIM(BOTH FROM public_label)) <= 100)))))", "CHECK ((revoked_at >= granted_at))", "CHECK (((purpose = 'menu'::text) = (menu_id IS NOT NULL)))", "FOREIGN KEY (clinic_id) REFERENCES yoi_salon_listings(clinic_id)", "UNIQUE (id, clinic_id)", "UNIQUE (id, clinic_id, menu_id)", "FOREIGN KEY (menu_id, clinic_id) REFERENCES menus(id, clinic_id)", "PRIMARY KEY (id)", "CHECK ((purpose = ANY (ARRAY['listing'::text, 'menu'::text, 'priority'::text])))", "CHECK ((length(TRIM(BOTH FROM terms_version)) > 0))"]}, {"rls": true, "name": "yoi_salon_listing_menus", "indexes": ["CREATE INDEX yoi_listing_menus_consent_idx ON public.yoi_salon_listing_menus USING btree (consent_id, clinic_id, menu_id)", "CREATE INDEX yoi_listing_menus_menu_clinic_idx ON public.yoi_salon_listing_menus USING btree (menu_id, clinic_id)", "CREATE UNIQUE INDEX yoi_salon_listing_menus_pkey ON public.yoi_salon_listing_menus USING btree (clinic_id, menu_id)"], "constraints": ["FOREIGN KEY (clinic_id) REFERENCES yoi_salon_listings(clinic_id)", "FOREIGN KEY (consent_id, clinic_id, menu_id) REFERENCES yoi_salon_listing_consents(id, clinic_id, menu_id)", "FOREIGN KEY (menu_id, clinic_id) REFERENCES menus(id, clinic_id)", "PRIMARY KEY (clinic_id, menu_id)"]}, {"rls": true, "name": "yoi_salon_listings", "indexes": ["CREATE UNIQUE INDEX yoi_salon_listings_pkey ON public.yoi_salon_listings USING btree (clinic_id)"], "constraints": ["FOREIGN KEY (clinic_id) REFERENCES clinics(id)", "CHECK ((display_policy = ANY (ARRAY['general_catalog'::text, 'restricted_catalog'::text])))", "PRIMARY KEY (clinic_id)"]}]}
+PASS migrations 73 and local seed
+PASS 20260222000100_staff_invites_rls_mfa_test 12
+PASS 20260602000100_shift_request_workflow_test 21
+PASS 20260625000100_staff_profiles_memberships_test 12
+PASS 20260626000100_calendar_feed_tokens_test 8
+PASS 20260811155532_crm_line_growth_foundation_test 34
+PASS 20260812160826_function_runtime_contract_remediation_test 49
+PASS 20260813012718_line_integration_security_foundation_test 141
+PASS 20260814003500_line_self_serve_setup_contract_test 68
+PASS 20260814010908_line_chat_runtime_contract_test 94
+PASS 20260906003219_post_core100_notification_durability_test 31
+PASS commercial_atomic_staff_invite_test 38
+PASS commercial_auth_authority_rollback_guard_negative_test 1
+PASS commercial_auth_authority_test 65
+PASS commercial_core_tenant_fks_test 40
+PASS commercial_function_execution_test 20
+PASS commercial_legacy_quarantine_test 27
+PASS commercial_pr11_performance_rls_test 52
+PASS commercial_privileges_test 40
+PASS commercial_report_operational_tenant_fks_test 81
+PASS commercial_rls_tenant_isolation_test 20
+PASS os_customer_stat_authority_test 83
+PASS os_daily_report_aggregate_authority_test 85
+PASS public_booking_atomic_behavior_test 41
+PASS public_booking_atomic_v1_test 12
+PASS public_reservation_price_snapshot_test 32
+PASS reservation_optimistic_concurrency_test 8
+PASS yoi_booking_access_v1_test 33
+PASS 27 pgTAP suites, 1148 assertions
+PASS PG17/PostgREST role denial, parallel replay, occupied slot, auto assignment, buffer, blocks, shift and atomic counts
+PASS #201 rollback: four Yoi RPC grants revoked/restored, OS replay and nine table snapshots preserved
+PASS PostgREST concurrent handoff, separate browser, consent labels and suspension
+PASS #200 rollback: two writer permissions revoked/restored, authorized replay and five table snapshots preserved
+PASS pinned Supabase CLI 2.109.0, final PG17 public generated type parity; normalized SHA256 e57d0f5fc2bbe3e77f359f1f59a45fcc874865b1032db8e04dba04fb42380163

@@ -1,3 +1,4 @@
+import type { YoiHandoff } from '@/lib/services/yoi-handoff';
 /**
  * POST /api/public/reservations
  *
@@ -53,7 +54,7 @@ import {
   type OutreachAttribution,
 } from '@/lib/outreach';
 import { reservationCreateSchema } from '../schema';
-import { ensureBusinessWriteAccess } from '@/lib/billing/business-write';
+import { ensurePublicReservationWriteAccess } from '@/lib/billing/public-reservation-write';
 import { createCrmAdminClient } from '@/lib/crm-line/db';
 import {
   createStaffAvailabilityReservation,
@@ -176,11 +177,18 @@ export async function POST(request: NextRequest) {
       throw e;
     }
 
+    let handoff: YoiHandoff | null;
     try {
-      await ensureBusinessWriteAccess({
-        client: clinicCtx.client,
-        targetClinicId: clinic_id,
-      });
+      handoff = await ensurePublicReservationWriteAccess(
+        clinicCtx,
+        parsed.data
+      );
+      if (handoff && !request.headers.get('Idempotency-Key')) {
+        return NextResponse.json(
+          { success: false, error: 'Idempotency-Key required' },
+          { status: 400 }
+        );
+      }
     } catch (error) {
       if (error instanceof AppError) {
         return NextResponse.json(
@@ -300,7 +308,8 @@ export async function POST(request: NextRequest) {
         clinicCtx,
         clinic_id,
         receipt,
-        lineProfile
+        lineProfile,
+        handoff ?? undefined
       );
       if (replay) return replay;
       if (atomicBookingSuspended()) return bookingSuspendedResponse();
@@ -317,7 +326,8 @@ export async function POST(request: NextRequest) {
           clinicCtx,
           clinic_id,
           receipt,
-          lineProfile
+          lineProfile,
+          handoff ?? undefined
         );
         if (replay) return replay;
       }
@@ -340,7 +350,8 @@ export async function POST(request: NextRequest) {
         clinic_id,
         parsed.data,
         receipt,
-        lineProfile
+        lineProfile,
+        handoff ?? undefined
       );
 
     let intakeResponseSnapshots: IntakeResponseSnapshot[];

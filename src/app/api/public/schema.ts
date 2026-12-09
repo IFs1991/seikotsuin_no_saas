@@ -115,6 +115,7 @@ const bookingFormResponseValueSchema = z.union([
 ]);
 
 export const reservationCreateSchema = z.object({
+  handoff_token: z.string().min(1).max(4096).optional(),
   option_ids: optionIdsSchema.optional(),
   expected_price: z.number().nonnegative().finite().optional(),
   clinic_id: clinicIdSchema,

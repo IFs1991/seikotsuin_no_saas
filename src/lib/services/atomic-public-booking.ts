@@ -1,4 +1,5 @@
 import 'server-only';
+import type { YoiHandoff } from './yoi-handoff';
 import { createHmac, randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import type { ReservationCreateDTO } from '@/app/api/public/schema';
@@ -29,6 +30,8 @@ function failure(status: number, code: string, error: string) {
 }
 
 function rpcFailure(code: string) {
+  if (code === 'YS010')
+    return failure(403, code, 'この予約リンクは利用できません');
   if (code === 'YS007')
     return failure(
       401,
@@ -98,14 +101,23 @@ export async function bookingReplay(
   ctx: PublicClinicContext,
   clinicId: string,
   key: ReceiptKey,
-  line?: VerifiedLineCustomerProfile
+  line?: VerifiedLineCustomerProfile,
+  handoff?: YoiHandoff
 ) {
-  const result = await ctx.client.rpc('get_public_booking_replay_v1', {
-    p_clinic: clinicId,
-    p_key: key.p_key,
-    p_digest: key.p_digest,
-    p_generation: line?.credentialGenerationId,
-  });
+  const result = handoff
+    ? await ctx.client.rpc('get_yoi_booking_replay_v1', {
+        p_clinic: clinicId,
+        p_key: key.p_key,
+        p_digest: key.p_digest,
+        p_generation: line?.credentialGenerationId,
+        p_claims: handoff,
+      })
+    : await ctx.client.rpc('get_public_booking_replay_v1', {
+        p_clinic: clinicId,
+        p_key: key.p_key,
+        p_digest: key.p_digest,
+        p_generation: line?.credentialGenerationId,
+      });
   if (result.error) return rpcFailure(result.error.code);
   return result.data
     ? NextResponse.json({ success: true, data: result.data }, { status: 201 })
@@ -117,7 +129,8 @@ export async function createAtomicBooking(
   clinicId: string,
   input: ReservationCreateDTO,
   key: ReceiptKey,
-  line?: VerifiedLineCustomerProfile
+  line?: VerifiedLineCustomerProfile,
+  handoff?: YoiHandoff
 ) {
   const { client } = ctx;
   const [settings, menu, staff] = await Promise.all([
@@ -192,8 +205,16 @@ export async function createAtomicBooking(
       return failure(400, 'INVALID_TIME', error.message);
     throw error;
   }
+  const formSettings = normalizeBookingFormSettings(form);
+  if (
+    handoff &&
+    ((formSettings.staffSelection === 'required' &&
+      input.resource_id === 'any') ||
+      (formSettings.staffSelection === 'hidden' && input.resource_id !== 'any'))
+  )
+    return rpcFailure('YS010');
   const intake = validateBookingFormResponses({
-    settings: normalizeBookingFormSettings(form),
+    settings: formSettings,
     standardFields: {
       nameKana: input.customer_name_kana,
       phone: input.customer_phone,
@@ -224,49 +245,58 @@ export async function createAtomicBooking(
     throw error;
   }
   if (!Number.isFinite(total) || total < 0) return rpcFailure('YS008');
-  const result = await client.rpc('create_public_reservation_v1', {
-    p_clinic: clinicId,
-    p_key: key.p_key,
-    p_digest: key.p_digest,
-    p_booking: {
-      menu_id: input.menu_id,
-      staff_id: input.resource_id === 'any' ? null : input.resource_id,
-      start_time: start.toISOString(),
-      end_time: end.toISOString(),
-      option_ids: input.option_ids ?? [],
-      expected_price: input.expected_price ?? Number(total.toFixed(2)),
-      name: input.customer_name,
-      phone: normalizeCustomerPhoneForMatch(input.customer_phone),
-      email: input.customer_email ?? null,
-      notes: input.notes ?? null,
-      generation: line?.credentialGenerationId ?? null,
-      line_user_id: line?.lineUserId ?? null,
-      display_name: line?.displayName ?? null,
-      my_page_url: buildPublicMyPageUrl(clinicId) ?? null,
-      line_ready: getLineCredentialsEncryptionStatus() === 'ready',
-      campaign_id: input.campaign_id ?? null,
-      hours,
-      calendar,
-      form,
-      intake: intake.snapshots.map(s => ({
-        id: s.id,
-        label: s.label,
-        value: s.value,
-      })),
-      intake_summary: intake.snapshots.map(
-        s =>
-          s.label +
-          ': ' +
-          (Array.isArray(s.value)
-            ? s.value.join(', ')
-            : typeof s.value === 'boolean'
-              ? s.value
-                ? 'はい'
-                : 'いいえ'
-              : s.value)
-      ),
-    },
-  });
+  const booking = {
+    menu_id: input.menu_id,
+    staff_id: input.resource_id === 'any' ? null : input.resource_id,
+    start_time: start.toISOString(),
+    end_time: end.toISOString(),
+    option_ids: input.option_ids ?? [],
+    expected_price: input.expected_price ?? Number(total.toFixed(2)),
+    name: input.customer_name,
+    phone: normalizeCustomerPhoneForMatch(input.customer_phone),
+    email: input.customer_email ?? null,
+    notes: input.notes ?? null,
+    generation: line?.credentialGenerationId ?? null,
+    line_user_id: line?.lineUserId ?? null,
+    display_name: line?.displayName ?? null,
+    my_page_url: buildPublicMyPageUrl(clinicId) ?? null,
+    line_ready: getLineCredentialsEncryptionStatus() === 'ready',
+    campaign_id: input.campaign_id ?? null,
+    hours,
+    calendar,
+    form,
+    intake: intake.snapshots.map(s => ({
+      id: s.id,
+      label: s.label,
+      value: s.value,
+    })),
+    intake_summary: intake.snapshots.map(
+      s =>
+        s.label +
+        ': ' +
+        (Array.isArray(s.value)
+          ? s.value.join(', ')
+          : typeof s.value === 'boolean'
+            ? s.value
+              ? 'はい'
+              : 'いいえ'
+            : s.value)
+    ),
+  };
+  const result = handoff
+    ? await client.rpc('create_yoi_booking_v1', {
+        p_clinic: clinicId,
+        p_key: key.p_key,
+        p_digest: key.p_digest,
+        p_booking: booking,
+        p_claims: handoff,
+      })
+    : await client.rpc('create_public_reservation_v1', {
+        p_clinic: clinicId,
+        p_key: key.p_key,
+        p_digest: key.p_digest,
+        p_booking: booking,
+      });
   if (result.error) return rpcFailure(result.error.code);
   return NextResponse.json(
     { success: true, data: result.data },

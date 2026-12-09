@@ -17,6 +17,16 @@ const ORIGINAL_TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
 const ORIGINAL_TURNSTILE_BYPASS = process.env.TURNSTILE_BYPASS_NON_PRODUCTION;
 const ORIGINAL_SENTRY_DSN = process.env.SENTRY_DSN;
 
+jest.mock('@/lib/billing/business-write', () => {
+  const billing = jest.requireActual<
+    typeof import('@/lib/billing/business-write')
+  >('@/lib/billing/business-write');
+  return {
+    ...billing,
+    ensureBusinessWriteAccess: jest.fn(billing.ensureBusinessWriteAccess),
+  };
+});
+
 jest.mock('next/server', () => ({
   NextResponse: {
     json: (data: unknown, init?: ResponseInit) => ({
@@ -531,6 +541,117 @@ describe('POST /api/public/reservations', () => {
     }
   );
 
+  it('keeps unsigned source and plan declarations behind the OS billing gate', async () => {
+    const billing = await import('@/lib/billing/business-write');
+    const { AppError, ERROR_CODES } = await import('@/lib/error-handler');
+    const guard = jest.mocked(billing.ensureBusinessWriteAccess);
+    guard.mockRejectedValueOnce(
+      new AppError(
+        ERROR_CODES.SUBSCRIPTION_INACTIVE,
+        'OS booking is unavailable',
+        402
+      )
+    );
+    const rpc = jest.fn();
+    const client = { ...buildMockSupabase(), rpc };
+    setupClinicContext(client);
+    const response = await POST(
+      buildRequest({ ...buildValidBody(), source: 'priority', plan: 'free' })
+    );
+    expect(response.status).toBe(402);
+    expect(guard).toHaveBeenCalledWith({
+      client,
+      targetClinicId: VALID_CLINIC_ID,
+    });
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it('admits only a signed, currently entitled booking and requires the original browser key', async () => {
+    const { generateKeyPairSync, sign } = await import('node:crypto');
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+    const env = {
+      YOI_BOOKING_ENABLED: 'true',
+      PUBLIC_BOOKING_ATOMIC_V1: 'true',
+      PUBLIC_BOOKING_HMAC_SECRET: 'a-synthetic-server-key-of-32-or-more-bytes',
+      YOI_BOOKING_PUBLIC_KEYS: JSON.stringify({
+        test: publicKey.export({ type: 'spki', format: 'pem' }).toString(),
+      }),
+    };
+    const before = Object.keys(env).map(
+      key => [key, process.env[key]] as const
+    );
+    Object.assign(process.env, env);
+    try {
+      const input = buildValidBody();
+      const encode = (v: unknown) =>
+        Buffer.from(JSON.stringify(v)).toString('base64url');
+      const ts = Math.floor(Date.now() / 1000);
+      const raw =
+        encode({ alg: 'EdDSA', kid: 'test' }) +
+        '.' +
+        encode({
+          iss: 'yoi-salon-mcp',
+          aud: 'tiramisu-os-public-booking',
+          v: 1,
+          jti: 'synthetic-single-handoff',
+          iat: ts,
+          exp: ts + 900,
+          cid: input.clinic_id,
+          mid: input.menu_id,
+          sid: input.resource_id,
+          st: input.start_time,
+          qd: 30,
+          dp: 'restricted_catalog',
+          qp: null,
+          qn: null,
+          srf: 'web',
+          source: 'organic',
+        });
+      const body = {
+        ...input,
+        handoff_token:
+          raw +
+          '.' +
+          sign(null, Buffer.from(raw), privateKey).toString('base64url'),
+      };
+      const headers = {
+        'Idempotency-Key': 'a-synthetic-browser-operation-key-123456',
+      };
+      let eligible = true;
+      const rpc = jest.fn((name: string) =>
+        name === 'yoi_booking_access_v1'
+          ? { data: eligible, error: null }
+          : { data: { reservation_id: VALID_RESERVATION_ID }, error: null }
+      );
+      setupClinicContext({ ...buildMockSupabase(), rpc });
+      expect((await POST(buildRequest(body, headers))).status).toBe(201);
+      expect(rpc).toHaveBeenCalledWith(
+        'get_yoi_booking_replay_v1',
+        expect.objectContaining({ p_clinic: input.clinic_id })
+      );
+      expect((await POST(buildRequest(body))).status).toBe(400);
+      expect(
+        (await POST(buildRequest({ ...body, expected_price: 5000 }, headers)))
+          .status
+      ).toBe(403);
+      expect(
+        (await POST(buildRequest({ ...body, resource_id: 'any' }, headers)))
+          .status
+      ).toBe(403);
+      eligible = false;
+      expect((await POST(buildRequest(body, headers))).status).toBe(403);
+      eligible = true;
+      mockCreatePublicClinicContext.mockResolvedValueOnce({
+        client: { ...buildMockSupabase(), rpc },
+        clinicId: '00000000-0000-4000-8000-000000000999',
+      });
+      rpc.mockClear();
+      expect((await POST(buildRequest(body, headers))).status).toBe(403);
+      expect(rpc).not.toHaveBeenCalled();
+    } finally {
+      for (const [key, value] of before) restoreEnvValue(key, value);
+    }
+  });
   it('replays a committed operation before consuming a second CAPTCHA and binds it to verified LINE identity', async () => {
     const originalFlag = process.env.PUBLIC_BOOKING_ATOMIC_V1;
     const originalSecret = process.env.PUBLIC_BOOKING_HMAC_SECRET;
