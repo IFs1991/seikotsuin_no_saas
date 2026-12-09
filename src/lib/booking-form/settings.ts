@@ -67,6 +67,7 @@ export type PublicBookingFormSettings = {
   questions: BookingFormQuestion[];
   consents: BookingFormConsent[];
   completionMessage: string;
+  atomic_pricing?: boolean;
   turnstile_site_key?: string;
   liff_id?: string;
   oa_basic_id?: string;

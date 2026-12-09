@@ -2,7 +2,7 @@ begin;
 
 set local search_path = pg_catalog, extensions, public, auth;
 
-select plan(30);
+select plan(34);
 
 select has_table('public', 'patient_identity_aliases', 'identity aliases table exists');
 select has_table('public', 'patient_staff_preferences', 'staff preferences table exists');
@@ -325,9 +325,10 @@ select ok(
   'event, notification, and outbox are all present exactly once'
 );
 
-select lives_ok(
+update public.resources set nomination_fee=300 where id='a6080000-0000-4000-8000-000000000011';
+select throws_ok(
   $$
-    select * from public.create_staff_availability_reservation(
+    select * from public.claim_priced_staff_availability_v1(
       'a6080000-0000-4000-8000-000000000001',
       'a6080000-0000-4000-8000-000000000105',
       'a6080000-0000-4000-8000-000000000021',
@@ -340,12 +341,56 @@ select lives_ok(
       'line',
       true,
       '[]'::jsonb,
-      null
+      null, 5000
     )
   $$,
+ 'YS008','PRICE_CHANGED','claim requires the current quote');
+
+-- Observe how the dedicated claim writes the reservation, and emulate an
+-- older INSERT that omitted its price. All instrumentation rolls back here.
+create temporary table line_claim_writes(operation text);
+create function pg_temp.observe_line_claim() returns trigger language plpgsql as $$
+begin
+  insert into pg_temp.line_claim_writes values (tg_op);
+  if tg_op='INSERT' and current_setting('booking_test.omit_inserted_price',true)='on' then
+    new.price := null;
+  end if;
+  return new;
+end;
+$$;
+create trigger test_observe_line_claim before insert or update on public.reservations
+  for each row execute function pg_temp.observe_line_claim();
+create function pg_temp.claim_quoted_line_event() returns uuid language sql as $$
+    select id from public.claim_priced_staff_availability_v1(
+      'a6080000-0000-4000-8000-000000000001',
+      'a6080000-0000-4000-8000-000000000105',
+      'a6080000-0000-4000-8000-000000000021',
+      'U-crm-line-a',
+      'a6080000-0000-4000-8000-000000000031',
+      'a6080000-0000-4000-8000-000000000011',
+      date_trunc('minute', now() + interval '1 day'),
+      date_trunc('minute', now() + interval '1 day') + interval '30 minutes',
+      null,
+      'line',
+      true,
+      '[]'::jsonb,
+      null, 5300
+    );
+$$;
+set local booking_test.omit_inserted_price='on';
+select throws_ok(
+  $$select pg_temp.claim_quoted_line_event()$$,
+  'YS009','CLAIM_SNAPSHOT_MISMATCH','a missing INSERT snapshot rolls back the claim and reward'
+);
+set local booking_test.omit_inserted_price='off';
+select lives_ok(
+  $$select pg_temp.claim_quoted_line_event()$$,
   'matching staff, customer, LINE identity, and time creates the reservation'
 );
+select is((select array_agg(operation) from pg_temp.line_claim_writes),array['INSERT']::text[],
+  'the dedicated claim persists its price in the original INSERT without a follow-up UPDATE');
 
+select is((select r.price::numeric from public.reservations r join public.staff_availability_notifications n on n.booked_reservation_id=r.id where n.availability_event_id='a6080000-0000-4000-8000-000000000105'),5300::numeric,'claim saves quoted menu plus nomination');
 select ok(
   (select status = 'booked' from public.staff_availability_events where id = 'a6080000-0000-4000-8000-000000000105')
   and (

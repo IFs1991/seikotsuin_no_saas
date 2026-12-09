@@ -125,6 +125,29 @@ describe('GET /api/public/availability', () => {
     GET = mod.GET;
   });
 
+  it('rejects option-based availability while atomic booking is disabled', async () => {
+    const originalFlag = process.env.PUBLIC_BOOKING_ATOMIC_V1;
+    process.env.PUBLIC_BOOKING_ATOMIC_V1 = 'false';
+    try {
+      const response = await GET({
+        url: buildUrl({
+          clinic_id: CLINIC_ID,
+          menu_id: MENU_ID,
+          resource_id: 'any',
+          date_from: '2099-07-10',
+          date_to: '2099-07-10',
+          option_id: 'long',
+        }),
+      });
+      expect(response.status).toBe(400);
+      expect(mockCreatePublicClinicContext).not.toHaveBeenCalled();
+    } finally {
+      if (originalFlag === undefined)
+        delete process.env.PUBLIC_BOOKING_ATOMIC_V1;
+      else process.env.PUBLIC_BOOKING_ATOMIC_V1 = originalFlag;
+    }
+  });
+
   it('空き枠を統一エンベロープで返しCache-Control no-storeを設定する', async () => {
     const supabase = buildSupabase({
       clinic_settings: [

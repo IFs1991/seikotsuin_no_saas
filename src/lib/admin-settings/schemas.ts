@@ -50,6 +50,7 @@ const BookingCalendarSchema = z.object({
     .optional(),
   weekStartDay: z.number().min(0).max(6).optional(),
   allowOnlineBooking: z.boolean().optional(),
+  autoConfirm: z.boolean().optional(),
   maxAdvanceBookingDays: z.number().min(1).max(365).optional(),
   minAdvanceBookingHours: z.number().min(0).max(48).optional(),
   allowCancellation: z.boolean().optional(),

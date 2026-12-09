@@ -156,6 +156,25 @@ function settingsResult(
 }
 
 describe('PublicAvailabilityService', () => {
+  it.each([
+    ['2026-07-06T00:00:01Z', '2026-07-06T01:00:01Z'],
+    ['2026-07-06T00:00:00.001Z', '2026-07-06T01:00:00.001Z'],
+    ['2026-07-06T00:00:00Z', '2026-07-07T01:00:00Z'],
+  ])(
+    'rejects an interval absent from the JST search grid (%s, %s)',
+    async (start, end) => {
+      const { client } = buildClient({ clinic_settings: [settingsResult()] });
+      const service = new PublicAvailabilityService(
+        client,
+        CLINIC_ID,
+        () => new Date('2026-07-05T00:00:00Z')
+      );
+      await expect(service.validateReservationTime(start, end)).rejects.toThrow(
+        PublicBookingTimeValidationError
+      );
+    }
+  );
+
   it('営業時間・予約・ブロックを反映してresource_id=anyの空きスタッフだけ返す', async () => {
     const { client, calls } = buildClient({
       clinic_settings: [settingsResult()],

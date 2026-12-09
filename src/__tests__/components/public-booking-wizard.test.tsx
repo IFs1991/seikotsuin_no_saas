@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { PublicBookingForm } from '@/app/(public)/booking/[clinic_id]/page';
+import { reservationCreateSchema } from '@/app/api/public/schema';
 import type { PublicBookingFormSettings } from '@/lib/booking-form/settings';
 import { toJSTDateString } from '@/lib/jst';
 
@@ -52,12 +53,16 @@ const defaultBookingFormData = (): PublicBookingFormSettings => ({
 describe('PublicBookingForm wizard', () => {
   let fetchMock: jest.SpiedFunction<typeof fetch>;
   let bookingFormData: PublicBookingFormSettings;
+  let menuPrice: number | null;
+  let nominationFee: number;
   let bookingFormStatus: number;
   let availabilityEventStatus: number;
   let queuedReservationResponses: Response[];
 
   beforeEach(() => {
     bookingFormData = defaultBookingFormData();
+    menuPrice = 5000;
+    nominationFee = 0;
     bookingFormStatus = 200;
     availabilityEventStatus = 200;
     queuedReservationResponses = [];
@@ -79,7 +84,7 @@ describe('PublicBookingForm wizard', () => {
                 id: MENU_ID,
                 name: '標準施術',
                 description: '肩こりや腰痛の相談',
-                price: 5000,
+                price: menuPrice,
                 duration_minutes: 60,
                 category: 'treatment',
                 is_insurance_applicable: false,
@@ -100,6 +105,7 @@ describe('PublicBookingForm wizard', () => {
                 name: '田中先生',
                 type: 'staff',
                 max_concurrent: 1,
+                nomination_fee: nominationFee,
               },
             ],
           },
@@ -212,6 +218,103 @@ describe('PublicBookingForm wizard', () => {
     Reflect.deleteProperty(window, 'turnstile');
     document.getElementById('cloudflare-turnstile-api')?.remove();
   });
+
+  it.each([
+    [5000, 1500, 6500],
+    [0.1, 0.2, 0.3],
+  ])(
+    '指名料込みの確認額を一度だけ表示し、再送でもその料金と操作キーを使う (%s + %s = %s)',
+    async (menu, fee, total) => {
+      bookingFormData.atomic_pricing = true;
+      bookingFormData.turnstile_site_key = 'test-site-key';
+      installTurnstileMock('first-submission-token');
+      menuPrice = menu;
+      nominationFee = fee;
+      queuedReservationResponses.push(
+        jsonResponse({ success: false, error: '応答を確認できません' }, 503)
+      );
+      const user = userEvent.setup();
+      render(<PublicBookingForm clinicId={CLINIC_ID} />);
+      await moveToConfirmation(user, true);
+      expect(
+        screen.getByText(`${total.toLocaleString()}円`)
+      ).toBeInTheDocument();
+      const send = screen.getByRole('button', { name: '予約リクエストを送信' });
+      await user.click(send);
+      await screen.findByText('応答を確認できません');
+      await user.click(send);
+      await screen.findByText(`予約番号: ${RESERVATION_ID}`);
+      const calls = getReservationPostCalls(fetchMock);
+      expect(calls).toHaveLength(2);
+      const key = new Headers(calls[0][1]?.headers).get('Idempotency-Key');
+      expect(key).toMatch(/^[a-f0-9]{48}$/);
+      expect(new Headers(calls[1][1]?.headers).get('Idempotency-Key')).toBe(
+        key
+      );
+      for (const call of calls) {
+        const body = reservationCreateSchema.parse(parseReservationBody(call));
+        expect(body.expected_price).toBe(total);
+      }
+      expect(parseReservationBody(calls[0]).turnstile_token).toBe(
+        'first-submission-token'
+      );
+      expect(parseReservationBody(calls[1])).not.toHaveProperty(
+        'turnstile_token'
+      );
+    }
+  );
+
+  it('価格変更後は再取得した0円を確認してから新しい操作として送信する', async () => {
+    bookingFormData.atomic_pricing = true;
+    const user = userEvent.setup();
+    queuedReservationResponses.push(
+      jsonResponse({ success: false, code: 'YS008', error: '価格変更' }, 409)
+    );
+    render(<PublicBookingForm clinicId={CLINIC_ID} />);
+    await moveToConfirmation(user);
+    menuPrice = 0;
+    await user.click(
+      screen.getByRole('button', { name: '予約リクエストを送信' })
+    );
+    await screen.findByText(
+      '受付条件または料金が変わりました。メニューと担当者を再確認してください。'
+    );
+    expect(getReservationPostCalls(fetchMock)).toHaveLength(1);
+    await moveToConfirmation(user);
+    expect(screen.getByText('0円')).toBeInTheDocument();
+    await user.click(
+      screen.getByRole('button', { name: '予約リクエストを送信' })
+    );
+    await screen.findByText(`予約番号: ${RESERVATION_ID}`);
+    const calls = getReservationPostCalls(fetchMock);
+    expect(calls).toHaveLength(2);
+    expect(parseReservationBody(calls[0]).expected_price).toBe(5000);
+    expect(parseReservationBody(calls[1]).expected_price).toBe(0);
+    expect(new Headers(calls[1][1]?.headers).get('Idempotency-Key')).not.toBe(
+      new Headers(calls[0][1]?.headers).get('Idempotency-Key')
+    );
+  });
+
+  it.each([
+    [null, 0],
+    [-10, 0],
+    [5000, -10],
+  ])(
+    '料金を確定できない場合は送信できない (メニュー %s、指名料 %s)',
+    async (menu, fee) => {
+      bookingFormData.atomic_pricing = true;
+      menuPrice = menu;
+      nominationFee = fee ?? 0;
+      const user = userEvent.setup();
+      render(<PublicBookingForm clinicId={CLINIC_ID} />);
+      await moveToConfirmation(user, true);
+      expect(screen.getByText('料金未設定')).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: '予約リクエストを送信' })
+      ).toBeDisabled();
+      expect(getReservationPostCalls(fetchMock)).toHaveLength(0);
+    }
+  );
 
   it('Step 1から完了まで遷移し、指名なし予約を送信する', async () => {
     const user = userEvent.setup();
@@ -519,56 +622,94 @@ describe('PublicBookingForm wizard', () => {
     expect(body.line_id_token).toBeUndefined();
   });
 
-  it('有効なLINE空き枠では担当者と開始日時を固定してevent IDを送信する', async () => {
-    bookingFormData = {
-      ...defaultBookingFormData(),
-      liff_id: '2000000000-AbCdEfGh',
-    };
-    mockLiffGetIDToken.mockReturnValue('line-id-token-001');
-    const user = userEvent.setup();
+  it.each([false, true])(
+    '有効なLINE空き枠では担当者と開始日時を固定してevent IDを送信する (atomic=%s)',
+    async atomic => {
+      bookingFormData = {
+        ...defaultBookingFormData(),
+        liff_id: '2000000000-AbCdEfGh',
+        atomic_pricing: atomic,
+      };
+      if (atomic) {
+        const fetchDefault = fetchMock.getMockImplementation();
+        if (!fetchDefault)
+          throw new Error('Missing default fetch implementation');
+        fetchMock.mockImplementation((input, init) => {
+          if (String(input).startsWith('/api/public/availability?')) {
+            return Promise.resolve(
+              jsonResponse({
+                success: true,
+                data: { slot_minutes: 30, days: [] },
+              })
+            );
+          }
+          return fetchDefault(input, init);
+        });
+      }
+      mockLiffGetIDToken.mockReturnValue('line-id-token-001');
+      const user = userEvent.setup();
 
-    render(
-      <PublicBookingForm
-        clinicId={CLINIC_ID}
-        availabilityEventId={AVAILABILITY_EVENT_ID}
-      />
-    );
+      render(
+        <PublicBookingForm
+          clinicId={CLINIC_ID}
+          availabilityEventId={AVAILABILITY_EVENT_ID}
+        />
+      );
 
-    expect(await screen.findByText('LINE通知の限定空き枠')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /次へ/ }));
-    expect(screen.getByText('担当者を選択')).toBeInTheDocument();
-    expect(
-      screen.getByText('この通知枠では担当者を変更できません。')
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', { name: /指名なし/ })
-    ).not.toBeInTheDocument();
+      expect(
+        await screen.findByText('LINE通知の限定空き枠')
+      ).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /次へ/ }));
+      expect(screen.getByText('担当者を選択')).toBeInTheDocument();
+      expect(
+        screen.getByText('この通知枠では担当者を変更できません。')
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: /指名なし/ })
+      ).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: /次へ/ }));
-    expect(screen.getByText('日時を選択')).toBeInTheDocument();
-    expect(
-      screen.getByText('この通知枠では日時を変更できません。')
-    ).toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: /次へ/ })).toBeEnabled();
-    });
-    await user.click(screen.getByRole('button', { name: /次へ/ }));
-    await user.type(screen.getByPlaceholderText('山田 太郎'), '山田 太郎');
-    await user.type(screen.getByPlaceholderText('09012345678'), '09012345678');
-    await user.click(screen.getByRole('button', { name: /次へ/ }));
-    await user.click(
-      screen.getByRole('button', { name: '予約リクエストを送信' })
-    );
+      await user.click(screen.getByRole('button', { name: /次へ/ }));
+      expect(screen.getByText('日時を選択')).toBeInTheDocument();
+      expect(
+        screen.getByText('この通知枠では日時を変更できません。')
+      ).toBeInTheDocument();
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /次へ/ })).toBeEnabled();
+      });
+      await user.click(screen.getByRole('button', { name: /次へ/ }));
+      await user.type(screen.getByPlaceholderText('山田 太郎'), '山田 太郎');
+      await user.type(
+        screen.getByPlaceholderText('09012345678'),
+        '09012345678'
+      );
+      await user.click(screen.getByRole('button', { name: /次へ/ }));
+      await user.click(
+        screen.getByRole('button', { name: '予約リクエストを送信' })
+      );
 
-    expect(
-      await screen.findByText('予約リクエストを受け付けました。')
-    ).toBeInTheDocument();
-    const reservationCall = getReservationPostCalls(fetchMock)[0];
-    const body = parseReservationBody(reservationCall);
-    expect(body.availability_event_id).toBe(AVAILABILITY_EVENT_ID);
-    expect(body.resource_id).toBe(STAFF_ID);
-    expect(body.start_time).toBe(`${AVAILABILITY_EVENT_DATE}T10:00:00+09:00`);
-  });
+      expect(
+        await screen.findByText('予約リクエストを受け付けました。')
+      ).toBeInTheDocument();
+      const reservationCall = getReservationPostCalls(fetchMock)[0];
+      const body = parseReservationBody(reservationCall);
+      expect(body.availability_event_id).toBe(AVAILABILITY_EVENT_ID);
+      expect(body.resource_id).toBe(STAFF_ID);
+      expect(body.start_time).toBe(`${AVAILABILITY_EVENT_DATE}T10:00:00+09:00`);
+      expect(reservationCreateSchema.parse(body).expected_price).toBe(
+        atomic ? 5000 : undefined
+      );
+      expect(
+        new Headers(reservationCall[1]?.headers).has('Idempotency-Key')
+      ).toBe(false);
+      if (atomic) {
+        expect(
+          fetchMock.mock.calls.some(([url]) =>
+            String(url).startsWith('/api/public/availability?')
+          )
+        ).toBe(false);
+      }
+    }
+  );
 
   it('無効な通知枠は自動降格せず明示操作で通常予約へ切り替える', async () => {
     bookingFormData = {
@@ -1089,9 +1230,15 @@ type TurnstileRenderOptions = Parameters<
 type User = ReturnType<typeof userEvent.setup>;
 type FetchCall = jest.SpiedFunction<typeof fetch>['mock']['calls'][number];
 
-async function moveToConfirmation(user: User): Promise<void> {
+async function moveToConfirmation(
+  user: User,
+  requestStaff = false
+): Promise<void> {
   expect(await screen.findByText('メニューを選択')).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: /次へ/ }));
+  if (requestStaff) {
+    await user.click(screen.getByRole('button', { name: /田中先生/ }));
+  }
   await user.click(screen.getByRole('button', { name: /次へ/ }));
   await user.click(await screen.findByRole('button', { name: '10:00' }));
   await user.click(screen.getByRole('button', { name: /次へ/ }));

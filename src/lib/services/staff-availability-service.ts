@@ -65,6 +65,8 @@ export class StaffAvailabilityUnavailableError extends Error {
   }
 }
 
+export class StaffAvailabilityPriceChangedError extends Error {}
+
 export class StaffAvailabilityClaimConflictError extends Error {
   constructor() {
     super('通知された担当者・開始日時と一致しないか、空き枠は既に予約済みです');
@@ -88,6 +90,8 @@ function assertEventTimeInRange(value: string, now = new Date()): void {
 }
 
 function mapRpcError(error: { message: string }): Error {
+  if (error.message === 'PRICE_CHANGED')
+    return new StaffAvailabilityPriceChangedError(error.message);
   if (error.message.includes('STAFF_AVAILABILITY_STAFF_NOT_FOUND')) {
     return new StaffAvailabilityStaffNotFoundError();
   }
@@ -381,6 +385,7 @@ export async function createStaffAvailabilityReservation(
     startTime: string;
     endTime: string;
     notes: string | null;
+    expectedPrice?: number | null;
     intakeResponses: Json;
     campaignId: string | null;
   }
@@ -391,23 +396,32 @@ export async function createStaffAvailabilityReservation(
   status: string;
   updated_at: string;
 }> {
-  const { data, error } = await client
-    .rpc('create_staff_availability_reservation', {
-      p_clinic_id: params.clinicId,
-      p_event_id: params.eventId,
-      p_customer_id: params.customerId,
-      p_line_user_id: params.lineUserId,
-      p_menu_id: params.menuId,
-      p_staff_id: params.staffId,
-      p_start_time: params.startTime,
-      p_end_time: params.endTime,
-      p_notes: params.notes,
-      p_channel: 'line',
-      p_is_staff_requested: true,
-      p_intake_responses: params.intakeResponses,
-      p_campaign_id: params.campaignId,
-    })
-    .single();
+  const args = {
+    p_event_id: params.eventId,
+    p_customer_id: params.customerId,
+    p_line_user_id: params.lineUserId,
+    p_menu_id: params.menuId,
+    p_staff_id: params.staffId,
+    p_start_time: params.startTime,
+    p_end_time: params.endTime,
+    p_notes: params.notes,
+    p_channel: 'line' as const,
+    p_is_staff_requested: true,
+    p_intake_responses: params.intakeResponses,
+    p_campaign_id: params.campaignId,
+  };
+  const claim =
+    params.expectedPrice === undefined
+      ? client.rpc('create_staff_availability_reservation', {
+          ...args,
+          p_clinic_id: params.clinicId,
+        })
+      : client.rpc('claim_priced_staff_availability_v1', {
+          ...args,
+          p_clinic_id: params.clinicId,
+          p_expected_price: params.expectedPrice,
+        });
+  const { data, error } = await claim.single();
   if (error || !data) {
     throw error
       ? mapRpcError(error)

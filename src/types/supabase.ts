@@ -4472,6 +4472,58 @@ export type Database = {
           },
         ];
       };
+      public_booking_requests: {
+        Row: {
+          clinic_id: string;
+          created_at: string;
+          key_digest: string;
+          line_generation: string | null;
+          request_digest: string;
+          reservation_id: string;
+          response: Json;
+        };
+        Insert: {
+          clinic_id: string;
+          created_at?: string;
+          key_digest: string;
+          line_generation?: string | null;
+          request_digest: string;
+          reservation_id: string;
+          response: Json;
+        };
+        Update: {
+          clinic_id?: string;
+          created_at?: string;
+          key_digest?: string;
+          line_generation?: string | null;
+          request_digest?: string;
+          reservation_id?: string;
+          response?: Json;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'public_booking_requests_clinic_id_line_generation_fkey';
+            columns: ['clinic_id', 'line_generation'];
+            isOneToOne: false;
+            referencedRelation: 'clinic_line_credential_generations';
+            referencedColumns: ['clinic_id', 'id'];
+          },
+          {
+            foreignKeyName: 'public_booking_requests_reservation_id_clinic_id_fkey';
+            columns: ['reservation_id', 'clinic_id'];
+            isOneToOne: false;
+            referencedRelation: 'reservation_list_view';
+            referencedColumns: ['id', 'clinic_id'];
+          },
+          {
+            foreignKeyName: 'public_booking_requests_reservation_id_clinic_id_fkey';
+            columns: ['reservation_id', 'clinic_id'];
+            isOneToOne: false;
+            referencedRelation: 'reservations';
+            referencedColumns: ['id', 'clinic_id'];
+          },
+        ];
+      };
       registered_devices: {
         Row: {
           auto_trust_after_days: number | null;
@@ -7633,6 +7685,31 @@ export type Database = {
           push_test_retry_key: string;
         }[];
       };
+      claim_priced_staff_availability_v1: {
+        Args: {
+          p_campaign_id: string;
+          p_channel: string;
+          p_clinic_id: string;
+          p_customer_id: string;
+          p_end_time: string;
+          p_event_id: string;
+          p_expected_price: number;
+          p_intake_responses: Json;
+          p_is_staff_requested: boolean;
+          p_line_user_id: string;
+          p_menu_id: string;
+          p_notes: string;
+          p_staff_id: string;
+          p_start_time: string;
+        };
+        Returns: {
+          end_time: string;
+          id: string;
+          start_time: string;
+          status: string;
+          updated_at: string;
+        }[];
+      };
       close_line_setup_session: {
         Args: {
           p_clinic_id: string;
@@ -7693,6 +7770,15 @@ export type Database = {
           p_opening_date?: string;
           p_parent_id?: string;
           p_phone_number?: string;
+        };
+        Returns: Json;
+      };
+      create_public_reservation_v1: {
+        Args: {
+          p_booking: Json;
+          p_clinic: string;
+          p_digest: string;
+          p_key: string;
         };
         Returns: Json;
       };
@@ -7882,6 +7968,15 @@ export type Database = {
           provider_identity_verified_at: string;
         }[];
       };
+      get_public_booking_replay_v1: {
+        Args: {
+          p_clinic: string;
+          p_digest: string;
+          p_generation?: string;
+          p_key: string;
+        };
+        Returns: Json;
+      };
       get_sibling_clinic_ids: {
         Args: { clinic_id: string };
         Returns: string[];
@@ -8005,6 +8100,18 @@ export type Database = {
           p_events: Json;
         };
         Returns: Json;
+      };
+      public_booking_candidates_v1: {
+        Args: {
+          p_clinic: string;
+          p_menu: string;
+          p_options?: string[];
+          p_starts: string[];
+        };
+        Returns: {
+          resource_id: string;
+          slot_start: string;
+        }[];
       };
       purge_expired_line_chat_data: {
         Args: { p_clinic_id?: string };

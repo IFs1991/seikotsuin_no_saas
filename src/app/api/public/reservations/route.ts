@@ -12,6 +12,15 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  atomicBookingEnabled,
+  atomicBookingSuspended,
+} from '@/lib/services/public-booking-rollout';
+import {
+  bookingReplay,
+  createAtomicBooking,
+  prepareBookingRequest,
+} from '@/lib/services/atomic-public-booking';
+import {
   createPublicClinicContext,
   ClinicNotFoundError,
   ClinicInactiveError,
@@ -48,6 +57,7 @@ import { ensureBusinessWriteAccess } from '@/lib/billing/business-write';
 import { createCrmAdminClient } from '@/lib/crm-line/db';
 import {
   createStaffAvailabilityReservation,
+  StaffAvailabilityPriceChangedError,
   StaffAvailabilityClaimConflictError,
   StaffAvailabilityNotFoundError,
 } from '@/lib/services/staff-availability-service';
@@ -244,12 +254,68 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (availability_event_id && atomicBookingSuspended()) {
+      return NextResponse.json(
+        { success: false, code: 'BOOKING_SUSPENDED' },
+        { status: 503 }
+      );
+    }
+    const idempotencyKey = request.headers.get('Idempotency-Key');
+    const useAtomic = atomicBookingEnabled() && !availability_event_id;
+    if (!availability_event_id && !useAtomic && idempotencyKey !== null) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'BOOKING_RETRY_UNAVAILABLE',
+          error: '受付を再開してから同じ操作で再送してください。',
+        },
+        { status: 503 }
+      );
+    }
+    if (!useAtomic && parsed.data.option_ids?.length)
+      return NextResponse.json(
+        { success: false, error: 'Options unavailable for this booking flow' },
+        { status: 400 }
+      );
+    const receipt = useAtomic
+      ? prepareBookingRequest(parsed.data, idempotencyKey, lineProfile)
+      : null;
+    if (useAtomic && !receipt) {
+      return NextResponse.json(
+        { success: false, error: 'Invalid Idempotency-Key' },
+        { status: 400 }
+      );
+    }
+    if (receipt) {
+      const replay = await bookingReplay(
+        clinicCtx,
+        clinic_id,
+        receipt,
+        lineProfile
+      );
+      if (replay) return replay;
+      if (atomicBookingSuspended())
+        return NextResponse.json(
+          { success: false, code: 'BOOKING_SUSPENDED' },
+          { status: 503 }
+        );
+    }
     const turnstileResult = await verifyTurnstileForPublicReservation({
       token: turnstile_token,
+      ...(receipt ? { idempotencyKey: receipt.captchaKey } : {}),
       skipForVerifiedLine: lineProfile !== undefined,
       remoteIp: getRequestIp(request),
     });
     if (turnstileResult.ok === false) {
+      if (receipt) {
+        const replay = await bookingReplay(
+          clinicCtx,
+          clinic_id,
+          receipt,
+          lineProfile
+        );
+        if (replay) return replay;
+      }
       const isUnavailable = turnstileResult.status === 'unavailable';
       return NextResponse.json(
         {
@@ -262,6 +328,15 @@ export async function POST(request: NextRequest) {
         { status: isUnavailable ? 503 : 400 }
       );
     }
+
+    if (receipt)
+      return await createAtomicBooking(
+        clinicCtx,
+        clinic_id,
+        parsed.data,
+        receipt,
+        lineProfile
+      );
 
     let intakeResponseSnapshots: IntakeResponseSnapshot[];
     try {
@@ -459,6 +534,9 @@ export async function POST(request: NextRequest) {
           {
             clinicId: clinic_id,
             eventId: availability_event_id,
+            expectedPrice: atomicBookingEnabled()
+              ? (parsed.data.expected_price ?? null)
+              : undefined,
             customerId: customerResult.customerId,
             lineUserId: lineProfile.lineUserId,
             menuId: menu_id,
@@ -489,13 +567,20 @@ export async function POST(request: NextRequest) {
     } catch (e) {
       if (
         e instanceof StaffAvailabilityClaimConflictError ||
+        e instanceof StaffAvailabilityPriceChangedError ||
         e instanceof StaffAvailabilityNotFoundError
       ) {
         if (customerResult.created) {
           await service.rollbackCustomer(customerResult.customerId);
         }
         return NextResponse.json(
-          { success: false, error: e.message },
+          {
+            success: false,
+            error: e.message,
+            ...(e instanceof StaffAvailabilityPriceChangedError
+              ? { code: 'YS008' }
+              : {}),
+          },
           { status: 409 }
         );
       }

@@ -56,6 +56,7 @@ export async function verifyTurnstileForPublicReservation(params: {
   token: string | undefined;
   skipForVerifiedLine: boolean;
   remoteIp?: string;
+  idempotencyKey?: string;
   fetcher?: TurnstileFetch;
   timeoutMs?: number;
 }): Promise<TurnstileVerificationResult> {
@@ -87,6 +88,7 @@ export async function verifyTurnstileForPublicReservation(params: {
   const result = await postTurnstileSiteverify({
     fetcher: params.fetcher ?? fetch,
     token,
+    idempotencyKey: params.idempotencyKey,
     remoteIp: params.remoteIp,
     timeoutMs: params.timeoutMs ?? DEFAULT_TURNSTILE_TIMEOUT_MS,
   });
@@ -155,6 +157,7 @@ async function postTurnstileSiteverify(params: {
   fetcher: TurnstileFetch;
   token: string;
   remoteIp?: string;
+  idempotencyKey?: string;
   timeoutMs: number;
 }): Promise<
   | { kind: 'response'; response: Response }
@@ -169,6 +172,8 @@ async function postTurnstileSiteverify(params: {
       secret: process.env.TURNSTILE_SECRET_KEY ?? '',
       response: params.token,
     });
+    if (params.idempotencyKey)
+      body.set('idempotency_key', params.idempotencyKey);
     if (params.remoteIp) {
       body.set('remoteip', params.remoteIp);
     }
