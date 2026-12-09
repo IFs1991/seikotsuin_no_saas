@@ -2202,9 +2202,7 @@ export function PublicBookingForm({
             <h2 className='text-xl font-semibold text-slate-950'>
               予約リクエストを受け付けました。
             </h2>
-            <p className='mt-2 text-sm text-slate-600'>
-              {submitState.message}
-            </p>
+            <p className='mt-2 text-sm text-slate-600'>{submitState.message}</p>
           </div>
           <div className='rounded-md bg-slate-50 p-3 text-sm text-slate-700'>
             予約番号: {submitState.reservationId}
