@@ -316,6 +316,28 @@ describe('PublicBookingForm wizard', () => {
     }
   );
 
+  it('自動確定した予約では院の確認待ちと案内しない', async () => {
+    const user = userEvent.setup();
+    bookingFormData.atomic_pricing = true;
+    queuedReservationResponses.push(
+      jsonResponse(
+        {
+          success: true,
+          data: { reservation_id: RESERVATION_ID, status: 'confirmed' },
+        },
+        201
+      )
+    );
+    render(<PublicBookingForm clinicId={CLINIC_ID} />);
+    await moveToConfirmation(user);
+    expect(screen.queryByText(/未確定予約として/)).not.toBeInTheDocument();
+    await user.click(
+      screen.getByRole('button', { name: '予約リクエストを送信' })
+    );
+    expect(await screen.findByText('予約が確定しました。')).toBeInTheDocument();
+    expect(screen.getByText(`予約番号: ${RESERVATION_ID}`)).toBeInTheDocument();
+  });
+
   it('Step 1から完了まで遷移し、指名なし予約を送信する', async () => {
     const user = userEvent.setup();
 
@@ -346,6 +368,9 @@ describe('PublicBookingForm wizard', () => {
       await screen.findByText('予約リクエストを受け付けました。')
     ).toBeInTheDocument();
     expect(screen.getByText(`予約番号: ${RESERVATION_ID}`)).toBeInTheDocument();
+    expect(
+      screen.getByText('院が確認するまで、予約は未確定です。')
+    ).toBeInTheDocument();
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(

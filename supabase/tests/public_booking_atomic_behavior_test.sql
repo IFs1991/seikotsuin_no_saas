@@ -1,6 +1,6 @@
 begin;
 set local search_path = extensions, public, pg_catalog;
-select plan(36);
+select plan(41);
 
 insert into public.clinics(id,name,is_active) values
  ('b2000000-0000-4000-8000-000000000001','A',true),('b2000000-0000-4000-8000-000000000002','B',true);
@@ -112,6 +112,28 @@ set local role service_role;
 select throws_ok($$select public.create_public_reservation_v1('b2000000-0000-4000-8000-000000000001',repeat('5',64),repeat('b',64),
  pg_temp.booking(pg_temp.slot_at()+interval '4 hours')||'{"expected_price":"NaN"}')$$,'YS008','PRICE_CHANGED','non-finite nomination fee cannot produce a snapshot');
 reset role;
+-- Both reservations were accepted before an operator increased the menu buffer.
+update public.menus set buffer_before_minutes=0, buffer_after_minutes=0
+ where id='b2000000-0000-4000-8000-000000000003';
+insert into public.reservations(id,clinic_id,menu_id,staff_id,customer_id,start_time,end_time,status)
+ values ('b2000000-0000-4000-8000-00000000000a','b2000000-0000-4000-8000-000000000001',
+   'b2000000-0000-4000-8000-000000000003','b2000000-0000-4000-8000-000000000004',
+   (select customer_id from public.reservations where clinic_id='b2000000-0000-4000-8000-000000000001' and start_time=pg_temp.slot_at()),
+   pg_temp.slot_at()+interval '30 min',pg_temp.slot_at()+interval '60 min','confirmed');
+update public.menus set buffer_after_minutes=10 where id='b2000000-0000-4000-8000-000000000003';
+select lives_ok($$update public.reservations set status='arrived' where id='b2000000-0000-4000-8000-00000000000a'$$,
+ 'a new menu buffer does not prevent checking in an existing adjacent reservation');
+select lives_ok($$update public.reservations set status='completed' where id='b2000000-0000-4000-8000-00000000000a'$$,
+ 'a new menu buffer does not prevent completing that reservation');
+select throws_ok($$update public.reservations set start_time=pg_temp.slot_at()+interval '35 min', end_time=pg_temp.slot_at()+interval '55 min'
+ where id='b2000000-0000-4000-8000-00000000000a'$$,'23P01','SLOT_UNAVAILABLE','moving an existing reservation checks current buffers');
+update public.reservations set status='cancelled' where id='b2000000-0000-4000-8000-00000000000a';
+select throws_ok($$update public.reservations set status='confirmed' where id='b2000000-0000-4000-8000-00000000000a'$$,
+ '23P01','SLOT_UNAVAILABLE','restoring a cancelled reservation checks current buffers');
+update public.reservations set status='confirmed', is_deleted=true where id='b2000000-0000-4000-8000-00000000000a';
+select throws_ok($$update public.reservations set is_deleted=false where id='b2000000-0000-4000-8000-00000000000a'$$,
+ '23P01','SLOT_UNAVAILABLE','restoring a deleted reservation checks current buffers');
+
 set local role authenticated;
 select throws_ok($$insert into public.reservations(clinic_id,menu_id,staff_id,customer_id,start_time,end_time,status)
  values ('b2000000-0000-4000-8000-000000000001','b2000000-0000-4000-8000-000000000003','b2000000-0000-4000-8000-000000000004',

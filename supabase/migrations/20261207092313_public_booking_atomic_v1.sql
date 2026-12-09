@@ -70,6 +70,13 @@ create function app_private.protect_public_booking_interval_v1() returns trigger
 language plpgsql security definer set search_path='' as $$
 begin
   if new.is_deleted is true or new.status in ('cancelled','no_show') then return new; end if;
+  -- A status change such as check-in keeps an already occupied slot. A later
+  -- menu buffer edit must not prevent finishing that visit.
+  if tg_op='UPDATE' and old.is_deleted is not true and old.status not in ('cancelled','no_show')
+     and (old.clinic_id,old.staff_id,old.menu_id,old.start_time,old.end_time) is not distinct from
+         (new.clinic_id,new.staff_id,new.menu_id,new.start_time,new.end_time) then
+    return new;
+  end if;
   if exists (
     select 1 from public.reservations booked
     join public.menus bm on bm.id=booked.menu_id and bm.clinic_id=booked.clinic_id

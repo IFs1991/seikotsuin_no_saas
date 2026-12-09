@@ -484,35 +484,52 @@ describe('POST /api/public/reservations', () => {
       restoreEnvValue('PUBLIC_BOOKING_ATOMIC_V1', originalFlag);
     }
   });
-  it('suspends a verified LINE availability event before claiming it or creating a customer', async () => {
-    const previous = process.env.PUBLIC_BOOKING_ATOMIC_V1;
-    process.env.PUBLIC_BOOKING_ATOMIC_V1 = 'suspended';
-    const client = buildMockSupabase();
-    setupClinicContext(client);
-    mockVerifyLineIdTokenForClinic.mockResolvedValue({
-      ok: true,
-      credentialGenerationId: VALID_CAMPAIGN_ID,
-      lineUserId: 'subject',
-      displayName: 'Synthetic',
-    });
-    try {
-      const response = await POST(
-        buildRequest({
-          ...buildValidBody(),
-          line_id_token: 'synthetic',
-          availability_event_id: VALID_AVAILABILITY_EVENT_ID,
-        })
-      );
-      expect(response.status).toBe(503);
-      expect(await response.json()).toMatchObject({
-        code: 'BOOKING_SUSPENDED',
+  it.each([false, true])(
+    'explains suspended booking before creating a customer (dedicated LINE event: %s)',
+    async dedicatedEvent => {
+      const previous = process.env.PUBLIC_BOOKING_ATOMIC_V1;
+      const originalSecret = process.env.PUBLIC_BOOKING_HMAC_SECRET;
+      process.env.PUBLIC_BOOKING_ATOMIC_V1 = 'suspended';
+      process.env.PUBLIC_BOOKING_HMAC_SECRET =
+        'synthetic-booking-test-key-with-32-bytes';
+      const client = buildMockSupabase();
+      const rpc = jest.fn().mockResolvedValue({ data: null, error: null });
+      setupClinicContext({ ...client, rpc });
+      mockVerifyLineIdTokenForClinic.mockResolvedValue({
+        ok: true,
+        credentialGenerationId: VALID_CAMPAIGN_ID,
+        lineUserId: 'subject',
+        displayName: 'Synthetic',
       });
-      expect(client.from).not.toHaveBeenCalledWith('customers');
-      expect(mockCreateStaffAvailabilityReservation).not.toHaveBeenCalled();
-    } finally {
-      restoreEnvValue('PUBLIC_BOOKING_ATOMIC_V1', previous);
+      try {
+        const response = await POST(
+          buildRequest({
+            ...buildValidBody(),
+            ...(dedicatedEvent
+              ? {
+                  line_id_token: 'synthetic',
+                  availability_event_id: VALID_AVAILABILITY_EVENT_ID,
+                }
+              : {}),
+          })
+        );
+        expect(response.status).toBe(503);
+        expect(await response.json()).toMatchObject({
+          code: 'BOOKING_SUSPENDED',
+          error:
+            '現在、新規予約の受付を一時停止しています。時間をおいて再度お試しください。',
+        });
+        expect(rpc.mock.calls.map(call => call[0])).toEqual(
+          dedicatedEvent ? [] : ['get_public_booking_replay_v1']
+        );
+        expect(client.from).not.toHaveBeenCalledWith('customers');
+        expect(mockCreateStaffAvailabilityReservation).not.toHaveBeenCalled();
+      } finally {
+        restoreEnvValue('PUBLIC_BOOKING_ATOMIC_V1', previous);
+        restoreEnvValue('PUBLIC_BOOKING_HMAC_SECRET', originalSecret);
+      }
     }
-  });
+  );
 
   it('replays a committed operation before consuming a second CAPTCHA and binds it to verified LINE identity', async () => {
     const originalFlag = process.env.PUBLIC_BOOKING_ATOMIC_V1;

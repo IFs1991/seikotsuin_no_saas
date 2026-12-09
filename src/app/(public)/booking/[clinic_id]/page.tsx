@@ -1381,6 +1381,7 @@ export function PublicBookingForm({
       });
       const json = (await response.json()) as ApiEnvelope<{
         reservation_id: string;
+        status: 'confirmed' | 'unconfirmed';
       }>;
 
       if (!response.ok || !json.success) {
@@ -1411,7 +1412,10 @@ export function PublicBookingForm({
 
       setSubmitState({
         status: 'success',
-        message: '予約リクエストを受け付けました。',
+        message:
+          json.data.status === 'confirmed'
+            ? '予約が確定しました。'
+            : '院が確認するまで、予約は未確定です。',
         reservationId: json.data.reservation_id,
       });
       setStep(7);
@@ -2167,7 +2171,7 @@ export function PublicBookingForm({
             })}
           </dl>
           <div className='rounded-md bg-slate-50 p-3 text-sm leading-6 text-slate-700'>
-            送信時に空き枠を再確認します。院側で確認後、未確定予約として受け付けられます。
+            送信時に空き枠を再確認します。予約の確定状況は送信後に表示します。
           </div>
           {previewMode && (
             <div className='rounded-md border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-800'>
@@ -2196,10 +2200,10 @@ export function PublicBookingForm({
           <CheckCircle2 className='mx-auto h-12 w-12 text-emerald-600' />
           <div>
             <h2 className='text-xl font-semibold text-slate-950'>
-              {submitState.message}
+              予約リクエストを受け付けました。
             </h2>
             <p className='mt-2 text-sm text-slate-600'>
-              院側で確認後、予約一覧には未確定予約として表示されます。
+              {submitState.message}
             </p>
           </div>
           <div className='rounded-md bg-slate-50 p-3 text-sm text-slate-700'>

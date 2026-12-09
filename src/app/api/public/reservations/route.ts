@@ -64,6 +64,18 @@ import {
 import type { Json } from '@/types/supabase';
 import { toLineIntegrationClient } from '@/lib/line/integration-db';
 
+function bookingSuspendedResponse() {
+  return NextResponse.json(
+    {
+      success: false,
+      code: 'BOOKING_SUSPENDED',
+      error:
+        '現在、新規予約の受付を一時停止しています。時間をおいて再度お試しください。',
+    },
+    { status: 503 }
+  );
+}
+
 function formatIntakeResponseValue(
   value: IntakeResponseSnapshot['value']
 ): string {
@@ -255,10 +267,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (availability_event_id && atomicBookingSuspended()) {
-      return NextResponse.json(
-        { success: false, code: 'BOOKING_SUSPENDED' },
-        { status: 503 }
-      );
+      return bookingSuspendedResponse();
     }
     const idempotencyKey = request.headers.get('Idempotency-Key');
     const useAtomic = atomicBookingEnabled() && !availability_event_id;
@@ -294,11 +303,7 @@ export async function POST(request: NextRequest) {
         lineProfile
       );
       if (replay) return replay;
-      if (atomicBookingSuspended())
-        return NextResponse.json(
-          { success: false, code: 'BOOKING_SUSPENDED' },
-          { status: 503 }
-        );
+      if (atomicBookingSuspended()) return bookingSuspendedResponse();
     }
     const turnstileResult = await verifyTurnstileForPublicReservation({
       token: turnstile_token,
