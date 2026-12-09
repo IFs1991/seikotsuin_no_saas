@@ -1,0 +1,40 @@
+Connecting to local database...
+supabase/tests/public_reservation_price_snapshot_test.sql .. 
+# Failed test 5: "T05: nominated claim persists price=6500.00, staff_nomination_fee=1500.00, and actual_price=NULL"
+#         have: (,0.00,t,)
+#         want: (6500.00,1500.00,t,)
+# Failed test 7: "T07: master price edits do not mutate snapshot and arrived visit matches 6500.00 across patient_visit_summary and daily_report_items"
+#         have: (,0.00,,0.00,8000.00,8000.00)
+#         want: (6500.00,1500.00,,6500.00,6500.00,6500.00)
+# Failed test 8: "T08: non-nominated reservation persists price=5000.00 and staff_nomination_fee=0.00"
+#         have: (,0.00,f,)
+#         want: (5000.00,0.00,f,)
+# Failed test 9: "T09: 5,000-yen non-nominated arrived visit equals 5000.00 in both patient_visit_summary and daily_report_items"
+#         have: (0.00,5000.00)
+#         want: (5000.00,5000.00)
+# Failed test 10: "T10: notes-only update preserves saved price=5000.00 and leaves actual_price=NULL"
+#         have: (,0.00,,7700.00)
+#         want: (5000.00,0.00,,5000.00)
+# Failed test 11: "T11: explicit 0-yen menu persists price=0.00 (non-NULL) and staff_nomination_fee=0.00"
+#         have: (,0.00,)
+#         want: (0.00,0.00,)
+# Failed test 12: "T12: explicit actual_price=4200.00 is preserved on notes update while original price=5000.00 snapshot remains intact"
+#         have: (,4200.00,4200.00,4200.00)
+#         want: (5000.00,4200.00,4200.00,4200.00)
+# Failed test 13: "T13: confirm_daily_report_item_pricing confirms 6500.00 while customers.total_revenue stays 0.00 until status=completed"
+#         have: (8000.00,confirmed,0.00)
+#         want: (6500.00,confirmed,0.00)
+# Failed test 14: "T14: completed transition syncs customers.total_revenue to saved snapshot 6500.00"
+#         have: 0.00
+#         want: 6500.00
+# Looks like you failed 9 tests of 20
+Failed 9/20 subtests 
+
+Test Summary Report
+-------------------
+supabase/tests/public_reservation_price_snapshot_test.sql (Wstat: 0 Tests: 20 Failed: 9)
+  Failed tests:  5, 7-14
+Files=1, Tests=20,  0 wallclock secs ( 0.02 usr  0.03 sys +  0.02 cusr  0.00 csys =  0.07 CPU)
+Result: FAIL
+[31merror running container: exit 1[39m
+Try rerunning the command with --debug to troubleshoot the error.

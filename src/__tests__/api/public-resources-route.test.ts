@@ -56,6 +56,7 @@ describe('GET /api/public/resources', () => {
           type: 'staff',
           max_concurrent: 1,
           display_order: 1,
+          nomination_fee: 1500,
         },
       ],
       error: null,
@@ -63,10 +64,11 @@ describe('GET /api/public/resources', () => {
     const eq = jest.fn().mockReturnThis();
     const query = { eq, order };
     eq.mockReturnValue(query);
+    const select = jest.fn().mockReturnValue(query);
 
     const supabase = {
       from: jest.fn().mockReturnValue({
-        select: jest.fn().mockReturnValue(query),
+        select,
       }),
     };
     mockCreatePublicClinicContext.mockResolvedValue({
@@ -95,11 +97,15 @@ describe('GET /api/public/resources', () => {
             type: 'staff',
             max_concurrent: 1,
             display_order: 1,
+            nomination_fee: 1500,
           },
         ],
       },
     });
     expect(supabase.from).toHaveBeenCalledWith('resources');
+    expect(select).toHaveBeenCalledWith(
+      'id, name, type, max_concurrent, display_order, nomination_fee'
+    );
     expect(eq).toHaveBeenCalledWith('clinic_id', VALID_CLINIC_ID);
     expect(eq).toHaveBeenCalledWith('is_active', true);
     expect(eq).toHaveBeenCalledWith('is_bookable', true);

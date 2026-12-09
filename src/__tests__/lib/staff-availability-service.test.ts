@@ -1,4 +1,8 @@
-import { createAndNotifyStaffAvailabilityEvent } from '@/lib/services/staff-availability-service';
+import {
+  createAndNotifyStaffAvailabilityEvent,
+  createStaffAvailabilityReservation,
+  StaffAvailabilityClaimConflictError,
+} from '@/lib/services/staff-availability-service';
 
 const CLINIC_ID = '11111111-1111-4111-8111-111111111111';
 const STAFF_ID = '22222222-2222-4222-8222-222222222222';
@@ -113,5 +117,82 @@ describe('staff availability notification recipients', () => {
       })
     );
     expect(result.recipientCount).toBe(1);
+  });
+});
+
+describe('createStaffAvailabilityReservation', () => {
+  it('p_is_staff_requested=true と p_channel=line を維持して原子的予約RPCを呼び出す', async () => {
+    const rpcSingle = jest.fn(async () => ({
+      data: {
+        id: '88888888-8888-4888-8888-888888888888',
+        start_time: '2026-08-20T01:00:00.000Z',
+        end_time: '2026-08-20T02:00:00.000Z',
+        status: 'unconfirmed',
+        updated_at: '2026-08-12T00:00:00.000Z',
+      },
+      error: null,
+    }));
+    const rpc = jest.fn(() => ({ single: rpcSingle }));
+    const client = { rpc } as unknown as Parameters<
+      typeof createStaffAvailabilityReservation
+    >[0];
+
+    const result = await createStaffAvailabilityReservation(client, {
+      clinicId: CLINIC_ID,
+      eventId: '66666666-6666-4666-8666-666666666666',
+      customerId: CURRENT_CUSTOMER_ID,
+      lineUserId: 'U-current',
+      menuId: '99999999-9999-4999-8999-999999999999',
+      staffId: STAFF_ID,
+      startTime: '2026-08-20T01:00:00.000Z',
+      endTime: '2026-08-20T02:00:00.000Z',
+      notes: '空き枠claim',
+      intakeResponses: [],
+      campaignId: null,
+    });
+
+    expect(rpc).toHaveBeenCalledWith('create_staff_availability_reservation', {
+      p_clinic_id: CLINIC_ID,
+      p_event_id: '66666666-6666-4666-8666-666666666666',
+      p_customer_id: CURRENT_CUSTOMER_ID,
+      p_line_user_id: 'U-current',
+      p_menu_id: '99999999-9999-4999-8999-999999999999',
+      p_staff_id: STAFF_ID,
+      p_start_time: '2026-08-20T01:00:00.000Z',
+      p_end_time: '2026-08-20T02:00:00.000Z',
+      p_notes: '空き枠claim',
+      p_channel: 'line',
+      p_is_staff_requested: true,
+      p_intake_responses: [],
+      p_campaign_id: null,
+    });
+    expect(result.id).toBe('88888888-8888-4888-8888-888888888888');
+  });
+
+  it('二重claim等のSTAFF_AVAILABILITY_CLAIM_CONFLICTをStaffAvailabilityClaimConflictErrorへ変換する', async () => {
+    const rpcSingle = jest.fn(async () => ({
+      data: null,
+      error: { message: 'STAFF_AVAILABILITY_CLAIM_CONFLICT' },
+    }));
+    const rpc = jest.fn(() => ({ single: rpcSingle }));
+    const client = { rpc } as unknown as Parameters<
+      typeof createStaffAvailabilityReservation
+    >[0];
+
+    await expect(
+      createStaffAvailabilityReservation(client, {
+        clinicId: CLINIC_ID,
+        eventId: '66666666-6666-4666-8666-666666666666',
+        customerId: CURRENT_CUSTOMER_ID,
+        lineUserId: 'U-current',
+        menuId: '99999999-9999-4999-8999-999999999999',
+        staffId: STAFF_ID,
+        startTime: '2026-08-20T01:00:00.000Z',
+        endTime: '2026-08-20T02:00:00.000Z',
+        notes: null,
+        intakeResponses: [],
+        campaignId: null,
+      })
+    ).rejects.toThrow(StaffAvailabilityClaimConflictError);
   });
 });

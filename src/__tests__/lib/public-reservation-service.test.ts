@@ -16,6 +16,7 @@ import {
   CustomerLookupError,
   CustomerCreateError,
   ReservationCreateError,
+  buildPublicReservationPricingSnapshot,
   normalizeCustomerPhoneForMatch,
 } from '@/lib/services/public-reservation-service';
 
@@ -269,6 +270,77 @@ describe('PublicReservationService', () => {
       });
     });
 
+    it('明示的に0円のメニューは有効な0円として返す', async () => {
+      const client = buildClient({
+        menus: () => ({
+          select: jest.fn().mockReturnValue(
+            mockChain({
+              data: {
+                id: MENU_ID,
+                name: '無料カウンセリング',
+                duration_minutes: 30,
+                price: 0,
+              },
+              error: null,
+            })
+          ),
+        }),
+      });
+      const service = new PublicReservationService(client, CLINIC_ID);
+      await expect(service.verifyMenu(MENU_ID)).resolves.toEqual({
+        id: MENU_ID,
+        name: '無料カウンセリング',
+        duration_minutes: 30,
+        price: 0,
+      });
+    });
+
+    it('メニュー料金がnull(未設定)の場合は無料と断定せず MenuNotFoundError を投げる', async () => {
+      const client = buildClient({
+        menus: () => ({
+          select: jest.fn().mockReturnValue(
+            mockChain({
+              data: {
+                id: MENU_ID,
+                name: '未設定メニュー',
+                duration_minutes: 60,
+                price: null,
+              },
+              error: null,
+            })
+          ),
+        }),
+      });
+      const service = new PublicReservationService(client, CLINIC_ID);
+      await expect(service.verifyMenu(MENU_ID)).rejects.toThrow(
+        MenuNotFoundError
+      );
+    });
+
+    it('メニュー料金が負値またはNaNの場合は MenuNotFoundError を投げる', async () => {
+      for (const invalidPrice of [-100, Number.NaN]) {
+        const client = buildClient({
+          menus: () => ({
+            select: jest.fn().mockReturnValue(
+              mockChain({
+                data: {
+                  id: MENU_ID,
+                  name: '異常価格メニュー',
+                  duration_minutes: 60,
+                  price: invalidPrice,
+                },
+                error: null,
+              })
+            ),
+          }),
+        });
+        const service = new PublicReservationService(client, CLINIC_ID);
+        await expect(service.verifyMenu(MENU_ID)).rejects.toThrow(
+          MenuNotFoundError
+        );
+      }
+    });
+
     it('メニューが存在しない場合は MenuNotFoundError を投げる', async () => {
       const client = buildClient({
         menus: () => ({
@@ -287,36 +359,70 @@ describe('PublicReservationService', () => {
   });
 
   describe('verifyResource', () => {
-    it('有効なリソースで正常終了する', async () => {
-      const client = buildClient();
+    it('有効なリソースで nominationFee を返す', async () => {
+      const client = buildClient({
+        resources: () => ({
+          select: jest.fn().mockReturnValue(
+            mockChain({
+              data: { id: RESOURCE_ID, nomination_fee: 1500 },
+              error: null,
+            })
+          ),
+        }),
+      });
       const service = new PublicReservationService(client, CLINIC_ID);
-      await expect(service.verifyResource(RESOURCE_ID)).resolves.not.toThrow();
+      await expect(service.verifyResource(RESOURCE_ID)).resolves.toEqual({
+        id: RESOURCE_ID,
+        nominationFee: 1500,
+      });
     });
 
     it('公開予約で使えるスタッフリソースだけを検証対象にする', async () => {
       const single = jest.fn().mockResolvedValue({
-        data: { id: RESOURCE_ID },
+        data: { id: RESOURCE_ID, nomination_fee: 0 },
         error: null,
       });
       const query = {
         eq: jest.fn().mockReturnThis(),
         single,
       };
-      const client = {
-        from: jest.fn().mockReturnValue({
-          select: jest.fn().mockReturnValue(query),
+      const select = jest.fn().mockReturnValue(query);
+      const client = buildClient({
+        resources: () => ({
+          select,
         }),
-      } as any;
+      });
       const service = new PublicReservationService(client, CLINIC_ID);
 
-      await expect(service.verifyResource(RESOURCE_ID)).resolves.not.toThrow();
+      await expect(service.verifyResource(RESOURCE_ID)).resolves.toEqual({
+        id: RESOURCE_ID,
+        nominationFee: 0,
+      });
 
+      expect(select).toHaveBeenCalledWith('id, nomination_fee');
       expect(query.eq).toHaveBeenCalledWith('id', RESOURCE_ID);
       expect(query.eq).toHaveBeenCalledWith('clinic_id', CLINIC_ID);
       expect(query.eq).toHaveBeenCalledWith('type', 'staff');
       expect(query.eq).toHaveBeenCalledWith('is_active', true);
       expect(query.eq).toHaveBeenCalledWith('is_bookable', true);
       expect(query.eq).toHaveBeenCalledWith('is_deleted', false);
+    });
+
+    it('指名料が負値の場合は ResourceNotFoundError を投げる', async () => {
+      const client = buildClient({
+        resources: () => ({
+          select: jest.fn().mockReturnValue(
+            mockChain({
+              data: { id: RESOURCE_ID, nomination_fee: -500 },
+              error: null,
+            })
+          ),
+        }),
+      });
+      const service = new PublicReservationService(client, CLINIC_ID);
+      await expect(service.verifyResource(RESOURCE_ID)).rejects.toThrow(
+        ResourceNotFoundError
+      );
     });
 
     it('リソースが存在しない場合は ResourceNotFoundError を投げる', async () => {
@@ -685,25 +791,24 @@ describe('PublicReservationService', () => {
   });
 
   describe('createReservation', () => {
-    it('予約を作成して結果を返す', async () => {
-      // createReservation only does insert, so first from('reservations') = insert
-      const client = {
-        from: jest.fn().mockReturnValue({
-          insert: jest.fn().mockReturnValue({
-            select: jest.fn().mockReturnValue({
-              single: jest.fn().mockResolvedValue({
-                data: {
-                  id: RESERVATION_ID,
-                  start_time: '2026-03-17T10:00:00.000Z',
-                  end_time: '2026-03-17T11:00:00.000Z',
-                  status: 'unconfirmed',
-                },
-                error: null,
-              }),
-            }),
+    it('指名あり予約では price=menuPrice+staffNominationFee・staff_nomination_fee をINSERTし actual_price は含めない', async () => {
+      const insert = jest.fn().mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          single: jest.fn().mockResolvedValue({
+            data: {
+              id: RESERVATION_ID,
+              start_time: '2026-03-17T10:00:00.000Z',
+              end_time: '2026-03-17T11:00:00.000Z',
+              status: 'unconfirmed',
+              updated_at: '2026-03-17T09:00:00.000Z',
+            },
+            error: null,
           }),
         }),
-      } as any;
+      });
+      const client = buildClient({
+        reservations_overlap: () => ({ insert }),
+      });
       const service = new PublicReservationService(client, CLINIC_ID);
 
       const result = await service.createReservation({
@@ -714,6 +819,9 @@ describe('PublicReservationService', () => {
         endIso: '2026-03-17T11:00:00.000Z',
         notes: null,
         channel: 'web',
+        menuPrice: 5000,
+        staffNominationFee: 1500,
+        isStaffRequested: true,
       });
 
       expect(result).toEqual({
@@ -721,7 +829,100 @@ describe('PublicReservationService', () => {
         start_time: '2026-03-17T10:00:00.000Z',
         end_time: '2026-03-17T11:00:00.000Z',
         status: 'unconfirmed',
+        updated_at: '2026-03-17T09:00:00.000Z',
       });
+      expect(insert).toHaveBeenCalledTimes(1);
+      const payload = insert.mock.calls[0][0];
+      expect(payload).toEqual(
+        expect.objectContaining({
+          clinic_id: CLINIC_ID,
+          customer_id: CUSTOMER_ID,
+          menu_id: MENU_ID,
+          staff_id: RESOURCE_ID,
+          is_staff_requested: true,
+          price: 6500,
+          staff_nomination_fee: 1500,
+        })
+      );
+      expect(payload).not.toHaveProperty('actual_price');
+    });
+
+    it('指名なし(isStaffRequested=false)では staffNominationFee が渡されても staff_nomination_fee=0・price=menuPrice でINSERTする', async () => {
+      const insert = jest.fn().mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          single: jest.fn().mockResolvedValue({
+            data: {
+              id: RESERVATION_ID,
+              start_time: '2026-03-17T10:00:00.000Z',
+              end_time: '2026-03-17T11:00:00.000Z',
+              status: 'unconfirmed',
+              updated_at: '2026-03-17T09:00:00.000Z',
+            },
+            error: null,
+          }),
+        }),
+      });
+      const client = buildClient({
+        reservations_overlap: () => ({ insert }),
+      });
+      const service = new PublicReservationService(client, CLINIC_ID);
+
+      await service.createReservation({
+        customerId: CUSTOMER_ID,
+        menuId: MENU_ID,
+        resourceId: RESOURCE_ID,
+        startIso: '2026-03-17T10:00:00.000Z',
+        endIso: '2026-03-17T11:00:00.000Z',
+        notes: null,
+        channel: 'web',
+        menuPrice: 5000,
+        staffNominationFee: 1500,
+        isStaffRequested: false,
+      });
+
+      const payload = insert.mock.calls[0][0];
+      expect(payload).toEqual(
+        expect.objectContaining({
+          is_staff_requested: false,
+          price: 5000,
+          staff_nomination_fee: 0,
+        })
+      );
+      expect(payload).not.toHaveProperty('actual_price');
+    });
+
+    it('不正なメニュー料金・指名料(NaN/負値)はINSERT前に ReservationCreateError を投げる', () => {
+      expect(() =>
+        buildPublicReservationPricingSnapshot({
+          menuPrice: Number.NaN,
+          staffNominationFee: 0,
+          isStaffRequested: false,
+        })
+      ).toThrow(ReservationCreateError);
+
+      expect(() =>
+        buildPublicReservationPricingSnapshot({
+          menuPrice: -1,
+          staffNominationFee: 0,
+          isStaffRequested: false,
+        })
+      ).toThrow(ReservationCreateError);
+
+      expect(() =>
+        buildPublicReservationPricingSnapshot({
+          menuPrice: 5000,
+          staffNominationFee: -1,
+          isStaffRequested: true,
+        })
+      ).toThrow(ReservationCreateError);
+
+      expect(() =>
+        buildPublicReservationPricingSnapshot({
+          menuPrice: 5000,
+          staffNominationFee: Number.NaN,
+          isStaffRequested: true,
+        })
+      ).toThrow(ReservationCreateError);
     });
 
     it('予約作成失敗時は ReservationCreateError を投げる', async () => {
@@ -748,6 +949,7 @@ describe('PublicReservationService', () => {
           endIso: '2026-03-17T11:00:00.000Z',
           notes: null,
           channel: 'web',
+          menuPrice: 5000,
         })
       ).rejects.toThrow(ReservationCreateError);
     });
@@ -780,6 +982,7 @@ describe('PublicReservationService', () => {
           endIso: '2026-03-17T11:00:00.000Z',
           notes: null,
           channel: 'web',
+          menuPrice: 5000,
         })
       ).rejects.toThrow(SlotConflictError);
     });

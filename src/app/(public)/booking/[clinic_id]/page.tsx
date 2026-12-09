@@ -45,6 +45,7 @@ type PublicResource = {
   name: string;
   type: 'staff' | 'room' | 'bed' | 'device';
   max_concurrent: number | null;
+  nomination_fee?: number | null;
 };
 
 type AvailabilitySlot = {
@@ -166,7 +167,18 @@ const getFirstParam = (value: string | string[] | undefined) =>
   Array.isArray(value) ? value[0] : value;
 
 const formatPrice = (price: number | null) =>
-  typeof price === 'number' ? `${price.toLocaleString()}円` : '料金未設定';
+  typeof price === 'number' && Number.isFinite(price) && price >= 0
+    ? `${price.toLocaleString()}円`
+    : '料金未設定';
+
+const getResourceNominationFee = (
+  resource: PublicResource | null | undefined
+) =>
+  typeof resource?.nomination_fee === 'number' &&
+  Number.isFinite(resource.nomination_fee) &&
+  resource.nomination_fee > 0
+    ? resource.nomination_fee
+    : 0;
 
 const formatDateLabel = (date: string) => {
   const parsed = new Date(`${date}T00:00:00+09:00`);
@@ -990,6 +1002,22 @@ export function PublicBookingForm({
     [formData.resourceId, resources]
   );
 
+  const isStaffRequested = formData.resourceId !== ANY_RESOURCE_ID;
+  const staffNominationFee = isStaffRequested
+    ? getResourceNominationFee(selectedResource)
+    : 0;
+  const configuredMenuPrice =
+    selectedMenu !== null &&
+    typeof selectedMenu.price === 'number' &&
+    Number.isFinite(selectedMenu.price) &&
+    selectedMenu.price >= 0
+      ? selectedMenu.price
+      : null;
+  const totalScheduledPrice =
+    configuredMenuPrice !== null
+      ? configuredMenuPrice + staffNominationFee
+      : null;
+
   const selectedDay = useMemo(
     () => days.find(day => day.date === formData.date) ?? null,
     [days, formData.date]
@@ -1561,6 +1589,9 @@ export function PublicBookingForm({
                 <p className='font-semibold'>
                   {availabilityEventState.event.staffName}
                 </p>
+                {staffNominationFee > 0 && (
+                  <p>指名料 +{formatPrice(staffNominationFee)}</p>
+                )}
                 <p>この通知枠では担当者を変更できません。</p>
               </div>
             )}
@@ -1595,26 +1626,34 @@ export function PublicBookingForm({
                 </button>
               )}
             {availabilityEventState.status !== 'ready' &&
-              resources.map(resource => (
-                <button
-                  key={resource.id}
-                  type='button'
-                  className={[
-                    'rounded-md border p-4 text-left transition',
-                    formData.resourceId === resource.id
-                      ? 'border-sky-600 bg-sky-50'
-                      : 'border-slate-200 bg-white active:bg-slate-50',
-                  ].join(' ')}
-                  onClick={() => {
-                    setField('resourceId', resource.id);
-                    setField('time', '');
-                  }}
-                >
-                  <div className='font-semibold text-slate-950'>
-                    {resource.name}
-                  </div>
-                </button>
-              ))}
+              resources.map(resource => {
+                const nominationFee = getResourceNominationFee(resource);
+                return (
+                  <button
+                    key={resource.id}
+                    type='button'
+                    className={[
+                      'rounded-md border p-4 text-left transition',
+                      formData.resourceId === resource.id
+                        ? 'border-sky-600 bg-sky-50'
+                        : 'border-slate-200 bg-white active:bg-slate-50',
+                    ].join(' ')}
+                    onClick={() => {
+                      setField('resourceId', resource.id);
+                      setField('time', '');
+                    }}
+                  >
+                    <div className='font-semibold text-slate-950'>
+                      {resource.name}
+                    </div>
+                    {nominationFee > 0 && (
+                      <div className='mt-1 text-sm text-slate-600'>
+                        指名料 +{formatPrice(nominationFee)}
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
           </div>
           <NavigationButtons
             step={step}
@@ -1965,6 +2004,33 @@ export function PublicBookingForm({
               <dt className='text-slate-500'>日時</dt>
               <dd className='font-medium text-slate-900'>
                 {formatDateLabel(formData.date)} {formData.time}
+              </dd>
+            </div>
+            <div className='grid grid-cols-[7rem_1fr] gap-3 px-3 py-3'>
+              <dt className='text-slate-500'>料金</dt>
+              <dd className='font-medium text-slate-900'>
+                {totalScheduledPrice !== null &&
+                configuredMenuPrice !== null ? (
+                  <>
+                    <div>{formatPrice(totalScheduledPrice)}</div>
+                    {staffNominationFee > 0 && (
+                      <div className='mt-0.5 text-xs font-normal text-slate-500'>
+                        内訳: メニュー {formatPrice(configuredMenuPrice)} +
+                        指名料 {formatPrice(staffNominationFee)}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <div>料金未設定</div>
+                    {staffNominationFee > 0 && (
+                      <div className='mt-0.5 text-xs font-normal text-slate-500'>
+                        指名料 +{formatPrice(staffNominationFee)}
+                        （メニュー料金未設定）
+                      </div>
+                    )}
+                  </>
+                )}
               </dd>
             </div>
             <div className='grid grid-cols-[7rem_1fr] gap-3 px-3 py-3'>

@@ -344,6 +344,7 @@ export async function POST(request: NextRequest) {
       );
     }
     let assignedResourceId = resource_id;
+    let assignedNominationFee = 0;
     let retryAssignedResourceId: string | null = null;
 
     if (isAutoAssign) {
@@ -353,6 +354,7 @@ export async function POST(request: NextRequest) {
           endIso
         );
         assignedResourceId = assigned.resourceId;
+        assignedNominationFee = assigned.nominationFee;
       } catch (e) {
         if (e instanceof SlotConflictError) {
           return NextResponse.json(
@@ -369,7 +371,8 @@ export async function POST(request: NextRequest) {
     } else {
       // Verify resource
       try {
-        await service.verifyResource(resource_id);
+        const verifiedResource = await service.verifyResource(resource_id);
+        assignedNominationFee = verifiedResource.nominationFee;
       } catch (e) {
         if (e instanceof ResourceNotFoundError) {
           return NextResponse.json(
@@ -476,6 +479,8 @@ export async function POST(request: NextRequest) {
           endIso,
           notes: notes ?? null,
           channel,
+          menuPrice: menu.price,
+          staffNominationFee: assignedNominationFee,
           isStaffRequested: !isAutoAssign,
           intakeResponses: intakeResponseSnapshots,
           campaignId: outreachAttribution?.campaignId ?? null,
@@ -511,6 +516,8 @@ export async function POST(request: NextRequest) {
               endIso,
               notes: notes ?? null,
               channel,
+              menuPrice: menu.price,
+              staffNominationFee: retryAssigned.nominationFee,
               isStaffRequested: false,
               intakeResponses: intakeResponseSnapshots,
               campaignId: outreachAttribution?.campaignId ?? null,
@@ -536,8 +543,7 @@ export async function POST(request: NextRequest) {
             { status: 409 }
           );
         }
-      }
-      if (e instanceof ReservationCreateError) {
+      } else if (e instanceof ReservationCreateError) {
         console.error('Reservation creation error:', e);
         // Rollback newly created customer
         if (customerResult.created) {
@@ -547,8 +553,12 @@ export async function POST(request: NextRequest) {
           { success: false, error: e.message },
           { status: 500 }
         );
+      } else {
+        if (customerResult.created) {
+          await service.rollbackCustomer(customerResult.customerId);
+        }
+        throw e;
       }
-      throw e;
     }
 
     if (outreachAttribution) {

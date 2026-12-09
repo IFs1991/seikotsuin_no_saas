@@ -597,6 +597,489 @@ describe('PublicBookingForm wizard', () => {
     );
     expect(screen.getByRole('button', { name: /次へ/ })).toBeEnabled();
   });
+
+  it('担当者指名時に指名料と確認画面の保存総額(6,500円)・内訳を表示する', async () => {
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/public/menus') {
+        return jsonResponse({
+          success: true,
+          data: {
+            clinic_name: 'テスト整骨院',
+            menus: [
+              {
+                id: MENU_ID,
+                name: '標準施術',
+                description: '肩こりや腰痛の相談',
+                price: 5000,
+                duration_minutes: 60,
+                category: 'treatment',
+                is_insurance_applicable: false,
+              },
+            ],
+          },
+        });
+      }
+      if (url.pathname === '/api/public/resources') {
+        return jsonResponse({
+          success: true,
+          data: {
+            clinic_name: 'テスト整骨院',
+            resources: [
+              {
+                id: STAFF_ID,
+                name: '田中先生',
+                type: 'staff',
+                max_concurrent: 1,
+                nomination_fee: 1500,
+              },
+            ],
+          },
+        });
+      }
+      if (url.pathname === '/api/public/booking-form') {
+        return jsonResponse({ success: true, data: bookingFormData });
+      }
+      if (url.pathname === '/api/public/availability') {
+        const date = url.searchParams.get('date_from') ?? '2026-07-05';
+        return jsonResponse({
+          success: true,
+          data: {
+            slot_minutes: 30,
+            days: [
+              {
+                date,
+                is_closed: false,
+                slots: [
+                  { start: '10:00', available: true, resource_ids: [STAFF_ID] },
+                ],
+              },
+            ],
+          },
+        });
+      }
+      if (
+        url.pathname === '/api/public/reservations' &&
+        init?.method === 'POST'
+      ) {
+        return jsonResponse(
+          {
+            success: true,
+            data: {
+              reservation_id: RESERVATION_ID,
+              clinic_name: 'テスト整骨院',
+              menu_name: '標準施術',
+              start_time: '2026-07-05T01:00:00.000Z',
+              end_time: '2026-07-05T02:00:00.000Z',
+              status: 'unconfirmed',
+              resource_id: STAFF_ID,
+              is_staff_requested: true,
+            },
+          },
+          201
+        );
+      }
+      return jsonResponse({ success: false, error: 'not found' }, 404);
+    });
+
+    const user = userEvent.setup();
+    render(<PublicBookingForm clinicId={CLINIC_ID} />);
+
+    expect(await screen.findByText('メニューを選択')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /次へ/ }));
+
+    expect(screen.getByText('担当者を選択')).toBeInTheDocument();
+    expect(screen.getByText('指名料 +1,500円')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /田中先生/ }));
+    await user.click(screen.getByRole('button', { name: /次へ/ }));
+
+    await user.click(await screen.findByRole('button', { name: '10:00' }));
+    await user.click(screen.getByRole('button', { name: /次へ/ }));
+
+    await user.type(screen.getByPlaceholderText('山田 太郎'), '山田 太郎');
+    await user.type(screen.getByPlaceholderText('09012345678'), '09012345678');
+    await user.click(screen.getByRole('button', { name: /次へ/ }));
+
+    expect(screen.getByRole('heading', { name: '確認' })).toBeInTheDocument();
+    expect(screen.getByText('6,500円')).toBeInTheDocument();
+    expect(
+      screen.getByText('内訳: メニュー 5,000円 + 指名料 1,500円')
+    ).toBeInTheDocument();
+  });
+
+  it('メニュー料金がnull(料金未設定)の場合は確認画面でも無料(0円)と断定せず料金未設定を表示する', async () => {
+    fetchMock.mockImplementation(async input => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/public/menus') {
+        return jsonResponse({
+          success: true,
+          data: {
+            clinic_name: 'テスト整骨院',
+            menus: [
+              {
+                id: MENU_ID,
+                name: '相談メニュー',
+                description: null,
+                price: null,
+                duration_minutes: 30,
+                category: 'treatment',
+                is_insurance_applicable: false,
+              },
+            ],
+          },
+        });
+      }
+      if (url.pathname === '/api/public/resources') {
+        return jsonResponse({
+          success: true,
+          data: {
+            clinic_name: 'テスト整骨院',
+            resources: [
+              {
+                id: STAFF_ID,
+                name: '田中先生',
+                type: 'staff',
+                max_concurrent: 1,
+                nomination_fee: 1500,
+              },
+            ],
+          },
+        });
+      }
+      if (url.pathname === '/api/public/booking-form') {
+        return jsonResponse({ success: true, data: bookingFormData });
+      }
+      if (url.pathname === '/api/public/availability') {
+        const date = url.searchParams.get('date_from') ?? '2026-07-05';
+        return jsonResponse({
+          success: true,
+          data: {
+            slot_minutes: 30,
+            days: [
+              {
+                date,
+                is_closed: false,
+                slots: [
+                  { start: '10:00', available: true, resource_ids: [STAFF_ID] },
+                ],
+              },
+            ],
+          },
+        });
+      }
+      return jsonResponse({ success: false, error: 'not found' }, 404);
+    });
+
+    const user = userEvent.setup();
+    render(<PublicBookingForm clinicId={CLINIC_ID} />);
+
+    await moveToConfirmation(user);
+    expect(screen.getByText('料金未設定')).toBeInTheDocument();
+    expect(screen.queryByText('0円')).not.toBeInTheDocument();
+  });
+
+  it('指名なし予約では確認画面にメニュー金額5,000円のみを表示し指名料内訳は表示しない', async () => {
+    fetchMock.mockImplementation(async input => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/public/menus') {
+        return jsonResponse({
+          success: true,
+          data: {
+            clinic_name: 'テスト整骨院',
+            menus: [
+              {
+                id: MENU_ID,
+                name: '標準施術',
+                description: null,
+                price: 5000,
+                duration_minutes: 60,
+                category: 'treatment',
+                is_insurance_applicable: false,
+              },
+            ],
+          },
+        });
+      }
+      if (url.pathname === '/api/public/resources') {
+        return jsonResponse({
+          success: true,
+          data: {
+            clinic_name: 'テスト整骨院',
+            resources: [
+              {
+                id: STAFF_ID,
+                name: '田中先生',
+                type: 'staff',
+                max_concurrent: 1,
+                nomination_fee: 1500,
+              },
+            ],
+          },
+        });
+      }
+      if (url.pathname === '/api/public/booking-form') {
+        return jsonResponse({ success: true, data: bookingFormData });
+      }
+      if (url.pathname === '/api/public/availability') {
+        const date = url.searchParams.get('date_from') ?? '2026-07-05';
+        return jsonResponse({
+          success: true,
+          data: {
+            slot_minutes: 30,
+            days: [
+              {
+                date,
+                is_closed: false,
+                slots: [
+                  { start: '10:00', available: true, resource_ids: [STAFF_ID] },
+                ],
+              },
+            ],
+          },
+        });
+      }
+      return jsonResponse({ success: false, error: 'not found' }, 404);
+    });
+
+    const user = userEvent.setup();
+    render(<PublicBookingForm clinicId={CLINIC_ID} />);
+
+    await moveToConfirmation(user);
+    expect(screen.getByText('5,000円')).toBeInTheDocument();
+    expect(screen.queryByText(/内訳:/)).not.toBeInTheDocument();
+  });
+
+  it('LINE空き枠通知の指名担当に指名料がある場合、Step 2と確認画面で指名料込み総額(6,500円)を表示する', async () => {
+    bookingFormData = {
+      ...defaultBookingFormData(),
+      liff_id: '2000000000-AbCdEfGh',
+    };
+    mockLiffGetIDToken.mockReturnValue('line-id-token-001');
+    const baseImpl = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/public/resources') {
+        return jsonResponse({
+          success: true,
+          data: {
+            clinic_name: 'テスト整骨院',
+            resources: [
+              {
+                id: STAFF_ID,
+                name: '田中先生',
+                type: 'staff',
+                max_concurrent: 1,
+                nomination_fee: 1500,
+              },
+            ],
+          },
+        });
+      }
+      return baseImpl(input, init);
+    });
+
+    const user = userEvent.setup();
+    render(
+      <PublicBookingForm
+        clinicId={CLINIC_ID}
+        availabilityEventId={AVAILABILITY_EVENT_ID}
+      />
+    );
+
+    expect(await screen.findByText('LINE通知の限定空き枠')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /次へ/ }));
+    expect(screen.getByText('指名料 +1,500円')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /次へ/ }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /次へ/ })).toBeEnabled();
+    });
+    await user.click(screen.getByRole('button', { name: /次へ/ }));
+    await user.type(screen.getByPlaceholderText('山田 太郎'), '山田 太郎');
+    await user.type(screen.getByPlaceholderText('09012345678'), '09012345678');
+    await user.click(screen.getByRole('button', { name: /次へ/ }));
+
+    expect(screen.getByRole('heading', { name: '確認' })).toBeInTheDocument();
+    expect(screen.getByText('6,500円')).toBeInTheDocument();
+    expect(
+      screen.getByText('内訳: メニュー 5,000円 + 指名料 1,500円')
+    ).toBeInTheDocument();
+  });
+
+  it('メニュー料金が未設定(null)で指名料ありスタッフを選択した場合も料金未設定とし指名料のみを総額扱いしない', async () => {
+    fetchMock.mockImplementation(async input => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/public/menus') {
+        return jsonResponse({
+          success: true,
+          data: {
+            clinic_name: 'テスト整骨院',
+            menus: [
+              {
+                id: MENU_ID,
+                name: '相談メニュー',
+                description: null,
+                price: null,
+                duration_minutes: 30,
+                category: 'treatment',
+                is_insurance_applicable: false,
+              },
+            ],
+          },
+        });
+      }
+      if (url.pathname === '/api/public/resources') {
+        return jsonResponse({
+          success: true,
+          data: {
+            clinic_name: 'テスト整骨院',
+            resources: [
+              {
+                id: STAFF_ID,
+                name: '田中先生',
+                type: 'staff',
+                max_concurrent: 1,
+                nomination_fee: 1500,
+              },
+            ],
+          },
+        });
+      }
+      if (url.pathname === '/api/public/booking-form') {
+        return jsonResponse({ success: true, data: bookingFormData });
+      }
+      if (url.pathname === '/api/public/availability') {
+        const date = url.searchParams.get('date_from') ?? '2026-07-05';
+        return jsonResponse({
+          success: true,
+          data: {
+            slot_minutes: 30,
+            days: [
+              {
+                date,
+                is_closed: false,
+                slots: [
+                  { start: '10:00', available: true, resource_ids: [STAFF_ID] },
+                ],
+              },
+            ],
+          },
+        });
+      }
+      return jsonResponse({ success: false, error: 'not found' }, 404);
+    });
+
+    const user = userEvent.setup();
+    render(<PublicBookingForm clinicId={CLINIC_ID} />);
+
+    expect(await screen.findByText('メニューを選択')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /次へ/ }));
+    await user.click(screen.getByRole('button', { name: /田中先生/ }));
+    await user.click(screen.getByRole('button', { name: /次へ/ }));
+    await user.click(await screen.findByRole('button', { name: '10:00' }));
+    await user.click(screen.getByRole('button', { name: /次へ/ }));
+    await user.type(screen.getByPlaceholderText('山田 太郎'), '山田 太郎');
+    await user.type(screen.getByPlaceholderText('09012345678'), '09012345678');
+    await user.click(screen.getByRole('button', { name: /次へ/ }));
+
+    expect(screen.getByRole('heading', { name: '確認' })).toBeInTheDocument();
+    expect(screen.getByText('料金未設定')).toBeInTheDocument();
+    expect(
+      screen.getByText('指名料 +1,500円（メニュー料金未設定）')
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/^1,500円$/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^0円$/)).not.toBeInTheDocument();
+  });
+
+  it('明示的な0円メニューでは指名なし時に0円、指名あり時に1,500円と内訳を表示する', async () => {
+    fetchMock.mockImplementation(async input => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/public/menus') {
+        return jsonResponse({
+          success: true,
+          data: {
+            clinic_name: 'テスト整骨院',
+            menus: [
+              {
+                id: MENU_ID,
+                name: '無料カウンセリング',
+                description: null,
+                price: 0,
+                duration_minutes: 30,
+                category: 'treatment',
+                is_insurance_applicable: false,
+              },
+            ],
+          },
+        });
+      }
+      if (url.pathname === '/api/public/resources') {
+        return jsonResponse({
+          success: true,
+          data: {
+            clinic_name: 'テスト整骨院',
+            resources: [
+              {
+                id: STAFF_ID,
+                name: '田中先生',
+                type: 'staff',
+                max_concurrent: 1,
+                nomination_fee: 1500,
+              },
+            ],
+          },
+        });
+      }
+      if (url.pathname === '/api/public/booking-form') {
+        return jsonResponse({ success: true, data: bookingFormData });
+      }
+      if (url.pathname === '/api/public/availability') {
+        const date = url.searchParams.get('date_from') ?? '2026-07-05';
+        return jsonResponse({
+          success: true,
+          data: {
+            slot_minutes: 30,
+            days: [
+              {
+                date,
+                is_closed: false,
+                slots: [
+                  { start: '10:00', available: true, resource_ids: [STAFF_ID] },
+                ],
+              },
+            ],
+          },
+        });
+      }
+      return jsonResponse({ success: false, error: 'not found' }, 404);
+    });
+
+    const user = userEvent.setup();
+    const { unmount } = render(<PublicBookingForm clinicId={CLINIC_ID} />);
+
+    await moveToConfirmation(user);
+    expect(screen.getByText('0円')).toBeInTheDocument();
+    expect(screen.queryByText(/内訳:/)).not.toBeInTheDocument();
+
+    unmount();
+
+    render(<PublicBookingForm clinicId={CLINIC_ID} />);
+    expect(await screen.findByText('メニューを選択')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /次へ/ }));
+    await user.click(screen.getByRole('button', { name: /田中先生/ }));
+    await user.click(screen.getByRole('button', { name: /次へ/ }));
+    await user.click(await screen.findByRole('button', { name: '10:00' }));
+    await user.click(screen.getByRole('button', { name: /次へ/ }));
+    await user.type(screen.getByPlaceholderText('山田 太郎'), '山田 太郎');
+    await user.type(screen.getByPlaceholderText('09012345678'), '09012345678');
+    await user.click(screen.getByRole('button', { name: /次へ/ }));
+
+    expect(screen.getByRole('heading', { name: '確認' })).toBeInTheDocument();
+    expect(screen.getByText('1,500円')).toBeInTheDocument();
+    expect(
+      screen.getByText('内訳: メニュー 0円 + 指名料 1,500円')
+    ).toBeInTheDocument();
+  });
 });
 
 type TurnstileRenderOptions = Parameters<
