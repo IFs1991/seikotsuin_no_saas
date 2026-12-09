@@ -1,0 +1,93 @@
+Pager usage is off.
+## pricing columns on reservations / menus / resources
+  table_name  |     column_name      |         type          | not_null | column_default 
+--------------+----------------------+-----------------------+----------+----------------
+ menus        | is_active            | boolean               | f        | true
+ menus        | is_deleted           | boolean               | f        | false
+ menus        | is_public            | boolean               | f        | true
+ menus        | price                | numeric(10,2)         | t        | 
+ reservations | actual_price         | numeric(10,2)         | f        | 
+ reservations | is_staff_requested   | boolean               | t        | false
+ reservations | price                | numeric(10,2)         | f        | 
+ reservations | staff_nomination_fee | numeric(10,2)         | t        | 0
+ resources    | is_active            | boolean               | f        | true
+ resources    | is_bookable          | boolean               | f        | true
+ resources    | is_deleted           | boolean               | f        | false
+ resources    | nomination_fee       | numeric(10,2)         | t        | 0
+ resources    | type                 | character varying(50) | t        | 
+(13 rows)
+
+
+## create_staff_availability_reservation metadata, ACL, and prosrc_md5
+                                                                                                                                                                signature                                                                                                                                                                 | prosecdef |             proconfig              |  owner   |   execute_grantees    |            prosrc_md5            
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+-----------+------------------------------------+----------+-----------------------+----------------------------------
+ create_staff_availability_reservation(p_clinic_id uuid, p_event_id uuid, p_customer_id uuid, p_line_user_id text, p_menu_id uuid, p_staff_id uuid, p_start_time timestamp with time zone, p_end_time timestamp with time zone, p_notes text, p_channel text, p_is_staff_requested boolean, p_intake_responses jsonb, p_campaign_id uuid) | f         | {"search_path=pg_catalog, public"} | postgres | postgres,service_role | ce66dfd7525eb0b5b5e3eb6c0a8ef707
+(1 row)
+
+
+## triggers on reservations
+   relation   |                     tgname                      | tgenabled |                                                                                                                                                 definition                                                                                                                                                 
+--------------+-------------------------------------------------+-----------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ reservations | reservation_created_log                         | O         | CREATE TRIGGER reservation_created_log AFTER INSERT ON reservations FOR EACH ROW EXECUTE FUNCTION log_reservation_created()
+ reservations | reservation_deleted_log                         | O         | CREATE TRIGGER reservation_deleted_log AFTER DELETE ON reservations FOR EACH ROW EXECUTE FUNCTION log_reservation_deleted()
+ reservations | reservation_updated_log                         | O         | CREATE TRIGGER reservation_updated_log AFTER UPDATE ON reservations FOR EACH ROW EXECUTE FUNCTION log_reservation_updated()
+ reservations | reservations_clinic_ref_check                   | O         | CREATE TRIGGER reservations_clinic_ref_check BEFORE INSERT OR UPDATE ON reservations FOR EACH ROW EXECUTE FUNCTION validate_reservations_clinic_refs()
+ reservations | reservations_customer_visit_stats_delete        | O         | CREATE TRIGGER reservations_customer_visit_stats_delete AFTER DELETE ON reservations REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION app_private.sync_customer_visit_stats()
+ reservations | reservations_customer_visit_stats_insert        | O         | CREATE TRIGGER reservations_customer_visit_stats_insert AFTER INSERT ON reservations REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION app_private.sync_customer_visit_stats()
+ reservations | reservations_customer_visit_stats_update        | O         | CREATE TRIGGER reservations_customer_visit_stats_update AFTER UPDATE ON reservations REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION app_private.sync_customer_visit_stats()
+ reservations | sync_daily_report_item_from_arrived_reservation | O         | CREATE TRIGGER sync_daily_report_item_from_arrived_reservation AFTER INSERT OR UPDATE OF status, start_time, end_time, customer_id, menu_id, staff_id, actual_price, price, selected_options, notes, is_deleted ON reservations FOR EACH ROW EXECUTE FUNCTION sync_arrived_reservation_daily_report_item()
+ reservations | update_reservations_updated_at                  | O         | CREATE TRIGGER update_reservations_updated_at BEFORE UPDATE ON reservations FOR EACH ROW EXECUTE FUNCTION update_updated_at_column()
+(9 rows)
+
+
+## RLS enablement and policy definition md5
+             relname              | relrowsecurity | relforcerowsecurity 
+----------------------------------+----------------+---------------------
+ customers                        | t              | f
+ menus                            | t              | f
+ reservations                     | t              | f
+ resources                        | t              | f
+ staff_availability_events        | t              | f
+ staff_availability_notifications | t              | f
+(6 rows)
+
+  tablename   |            policyname            |  cmd   |      roles      |          definition_md5          
+--------------+----------------------------------+--------+-----------------+----------------------------------
+ customers    | customers_delete_for_admin       | DELETE | {authenticated} | 126fd7dc3d1849eb27b2dc1789aadaef
+ customers    | customers_insert_for_staff       | INSERT | {authenticated} | b642b07d841bd66f7d8856738172175c
+ customers    | customers_select_for_staff       | SELECT | {authenticated} | 2eb8d68f7bde85e9542ef48467630642
+ customers    | customers_update_for_staff       | UPDATE | {authenticated} | 2eb8d68f7bde85e9542ef48467630642
+ menus        | menus_delete_for_admin           | DELETE | {authenticated} | 126fd7dc3d1849eb27b2dc1789aadaef
+ menus        | menus_insert_for_managers        | INSERT | {authenticated} | a22ee98268fe5e785eadae22704210d0
+ menus        | menus_select_for_managers        | SELECT | {authenticated} | 553876662d9b616091bd8f7aa350f95e
+ menus        | menus_select_for_staff           | SELECT | {authenticated} | 6130f85efa407dc202e04241d2f13d1d
+ menus        | menus_update_for_managers        | UPDATE | {authenticated} | 553876662d9b616091bd8f7aa350f95e
+ reservations | reservations_delete_for_managers | DELETE | {authenticated} | 553876662d9b616091bd8f7aa350f95e
+ reservations | reservations_insert_for_staff    | INSERT | {authenticated} | f25b6830c6f1aa9f53beabadd02d7b01
+ reservations | reservations_select_for_staff    | SELECT | {authenticated} | 2eb8d68f7bde85e9542ef48467630642
+ reservations | reservations_update_for_staff    | UPDATE | {authenticated} | 2eb8d68f7bde85e9542ef48467630642
+ resources    | resources_delete_for_admin       | DELETE | {authenticated} | 126fd7dc3d1849eb27b2dc1789aadaef
+ resources    | resources_insert_for_managers    | INSERT | {authenticated} | a22ee98268fe5e785eadae22704210d0
+ resources    | resources_select_for_staff       | SELECT | {authenticated} | 2eb8d68f7bde85e9542ef48467630642
+ resources    | resources_update_for_managers    | UPDATE | {authenticated} | 553876662d9b616091bd8f7aa350f95e
+(17 rows)
+
+
+## patient_visit_summary and reservation_list_view md5
+        relname        |           viewdef_md5            |       reloptions        
+-----------------------+----------------------------------+-------------------------
+ patient_visit_summary | e6500768e9f52db16517534f0f504f7b | {security_invoker=true}
+ reservation_list_view | 0c82282463c789fb8a55fb1841e43a60 | {security_invoker=true}
+(2 rows)
+
+
+## migration history tail
+    version     |                 name                 
+----------------+--------------------------------------
+ 20261202071815 | public_reservation_price_snapshot
+ 20261023064851 | os_customer_stat_authority
+ 20261020170757 | os_daily_report_aggregate_authority
+ 20260906003219 | post_core100_notification_durability
+ 20260815104957 | pr11_deferred_production_forward_fix
+(5 rows)
+
