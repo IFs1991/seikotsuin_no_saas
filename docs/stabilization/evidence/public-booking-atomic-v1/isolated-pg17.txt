@@ -25,11 +25,11 @@ PASS commercial_report_operational_tenant_fks_test 81
 PASS commercial_rls_tenant_isolation_test 20
 PASS os_customer_stat_authority_test 83
 PASS os_daily_report_aggregate_authority_test 85
-PASS public_booking_atomic_behavior_test 36
+PASS public_booking_atomic_behavior_test 41
 PASS public_booking_atomic_v1_test 12
-PASS public_reservation_price_snapshot_test 27
+PASS public_reservation_price_snapshot_test 32
 PASS reservation_optimistic_concurrency_test 8
-PASS 26 pgTAP suites, 1105 assertions
+PASS 26 pgTAP suites, 1115 assertions
 PASS PG17/PostgREST role denial, parallel replay, occupied slot, auto assignment, buffer, blocks, shift and atomic counts
 PASS #200 rollback: two writer permissions revoked/restored, authorized replay and five table snapshots preserved
 PASS pinned Supabase CLI 2.109.0, final PG17 public generated type parity; normalized SHA256 2ffdeaf353ba8ffa6dc784405afa3bab2ac8d9bd9e19afd8e11128a4dc939185

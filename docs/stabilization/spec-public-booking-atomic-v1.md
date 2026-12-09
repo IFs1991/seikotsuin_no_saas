@@ -26,7 +26,7 @@ erDiagram
 
 ## 本番適用と復旧
 
-統合順は #188 の [PR #204](https://github.com/IFs1991/seikotsuin_no_saas/pull/204) → #200。#204 の `20261202071815_public_reservation_price_snapshot.sql` が専用LINE申込時の料金保存を担当する。#200 は同じトランザクションで提示額を照合し、通常公開予約には顧客・予約・受領記録・通知の原子的な作成を追加する。単独差分の基点は #204 の `0f77de05`。#204 の統合時に内容または履歴が変わった場合は、統合後の main 上で #200 だけの差分と検証結果を再確認する。
+統合順は #188 の [PR #204](https://github.com/IFs1991/seikotsuin_no_saas/pull/204) → #200。#204 の `20261202071815_public_reservation_price_snapshot.sql` が専用LINE申込時の料金保存を担当する。#200 は同じトランザクションで提示額を照合し、通常公開予約には顧客・予約・受領記録・通知の原子的な作成を追加する。単独差分の基点は #204 の料金境界修正済みコミット `fe584dae`。
 
 画面変更は Design.md の EXTEND / P03。利用者が確認した指名料込みの総額を確認画面で一度表示し、価格が変わったら最新の提示額で再確認する。指名なしを既定とし、0円は有効な料金として扱う。対象は公開予約フォームと院の受付設定。監視には価格変更による409と予約完了数を使う。
 
@@ -46,11 +46,11 @@ DoDは `docs/stabilization/DoD-v0.1.md` の予約整合性、認可・テナン�
 
 ## #204 上での単独検証（2026-12-10 JST）
 
-PowerShell 7 で `& ./scripts/reservations/verify-public-booking-atomic.ps1` を実行。PostgreSQL 17.6、GoTrue、PostgREST の隔離環境で72件のmigrationとseedを適用し、全26 SQLスイートの1,105項目が成功した。#204の保存額・指名料の27項目を含む。並行リクエストの再送、通常受付・専用LINE申込の停止と再開、停止中の認可済み再送、5テーブルのデータ保持を実測した。固定CLI 2.109.0で生成した型とコミット対象の型が一致した。[実行結果と適用前後のカタログ](evidence/public-booking-atomic-v1/isolated-pg17.txt)
+実装コミット `2d6dfce2` で `& ./scripts/reservations/verify-public-booking-atomic.ps1` を実行。PostgreSQL 17.6、GoTrue、PostgREST の隔離環境で72件のmigrationとseedを適用し、全26 SQLスイートの1,115項目が成功した。#204の保存額・指名料の32項目を含む。並行リクエストの再送、通常受付・専用LINE申込の停止と再開、停止中の認可済み再送、5テーブルのデータ保持を実測した。[実行結果と適用前後のカタログ](evidence/public-booking-atomic-v1/isolated-pg17.txt)
 
 統合前の実装では、専用LINE受付停止時に503を期待するテストで201を返した。初回INSERTの料金保存、負のメニュー価格、繰り返しブロック、第2週の空席への書込み、認証トークンを消費した後の画面再送にも回帰テストを追加した。現行DoDの対象は DOD-04（スキーマ差分）、DOD-08（院境界・RLS）、DOD-10（ビルド）、DOD-11（Jest）、DOD-12（生成型）。
 
-PRレビューでメニューのバッファ変更後の来院・完了を検証し、修正前は両方が `23P01 SLOT_UNAVAILABLE` で失敗した。修正後は `public_booking_atomic_behavior_test.sql` の41項目が成功し、枠移動・キャンセル復帰・論理削除復帰では競合を拒否した。隔離環境で全26 SQLスイート1,110項目とPostgRESTの並行作成・再送・権限復旧試験が成功した。
+PRレビューでメニューのバッファ変更後の来院・完了を検証し、修正前は両方が `23P01 SLOT_UNAVAILABLE` で失敗した。修正後は `public_booking_atomic_behavior_test.sql` の41項目が成功し、枠移動・キャンセル復帰・論理削除復帰では競合を拒否した。公開APIと予約画面のJest 63件では、通常予約・専用LINE予約の受付停止案内と、自動確定・院の確認待ちそれぞれの完了表示を確認した。
 
 ## #204 統合前の隔離受入記録
 
