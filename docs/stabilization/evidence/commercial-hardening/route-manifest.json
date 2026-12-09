@@ -9119,7 +9119,7 @@
       "method": "POST",
       "source": {
         "path": "src/app/api/public/reservations/route.ts",
-        "line": 90,
+        "line": 112,
         "exportKind": "function"
       },
       "executionPath": {
@@ -9140,7 +9140,9 @@
         "serviceRole": [],
         "origin": [],
         "rateLimit": [],
-        "idempotency": [],
+        "idempotency": [
+          "idempotency key"
+        ],
         "writes": [
           "delete",
           "insert",

@@ -1,3 +1,4 @@
+import { atomicBookingEnabled } from '@/lib/services/public-booking-rollout';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   ClinicInactiveError,
@@ -77,6 +78,7 @@ export async function GET(request: NextRequest) {
       success: true,
       data: {
         ...sanitizeBookingFormSettings(settings),
+        ...(atomicBookingEnabled() ? { atomic_pricing: true } : {}),
         turnstile_site_key: getPublicTurnstileSiteKey(),
         ...lineMetadata,
       },

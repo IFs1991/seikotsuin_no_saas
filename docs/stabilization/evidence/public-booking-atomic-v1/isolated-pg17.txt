@@ -1,0 +1,35 @@
+CATALOG BEFORE #200
+{"public_rpc": null, "receipt_rls": null, "receipt_indexes": null, "schedule_triggers": 0, "receipt_constraints": null}
+CATALOG AFTER #200
+{"public_rpc": [{"anon": false, "name": "claim_priced_staff_availability_v1(uuid,uuid,uuid,text,uuid,uuid,timestamp with time zone,timestamp with time zone,text,text,boolean,jsonb,uuid,numeric)", "service_role": true, "authenticated": false}, {"anon": false, "name": "create_public_reservation_v1(uuid,text,text,jsonb)", "service_role": true, "authenticated": false}, {"anon": false, "name": "get_public_booking_replay_v1(uuid,text,text,uuid)", "service_role": true, "authenticated": false}, {"anon": false, "name": "public_booking_candidates_v1(uuid,uuid,timestamp with time zone[],text[])", "service_role": true, "authenticated": false}], "receipt_rls": true, "receipt_indexes": ["CREATE INDEX public_booking_requests_clinic_generation_idx ON public.public_booking_requests USING btree (clinic_id, line_generation) WHERE (line_generation IS NOT NULL)", "CREATE UNIQUE INDEX public_booking_requests_pkey ON public.public_booking_requests USING btree (clinic_id, key_digest)", "CREATE INDEX public_booking_requests_reservation_clinic_idx ON public.public_booking_requests USING btree (reservation_id, clinic_id)", "CREATE UNIQUE INDEX public_booking_requests_reservation_id_key ON public.public_booking_requests USING btree (reservation_id)"], "schedule_triggers": 8, "receipt_constraints": ["FOREIGN KEY (clinic_id, line_generation) REFERENCES clinic_line_credential_generations(clinic_id, id)", "CHECK ((key_digest ~ '^[0-9a-f]{64}$'::text))", "PRIMARY KEY (clinic_id, key_digest)", "CHECK ((request_digest ~ '^[0-9a-f]{64}$'::text))", "FOREIGN KEY (reservation_id, clinic_id) REFERENCES reservations(id, clinic_id)", "UNIQUE (reservation_id)"]}
+PASS migrations 72 and local seed
+PASS 20260222000100_staff_invites_rls_mfa_test 12
+PASS 20260602000100_shift_request_workflow_test 21
+PASS 20260625000100_staff_profiles_memberships_test 12
+PASS 20260626000100_calendar_feed_tokens_test 8
+PASS 20260811155532_crm_line_growth_foundation_test 34
+PASS 20260812160826_function_runtime_contract_remediation_test 49
+PASS 20260813012718_line_integration_security_foundation_test 141
+PASS 20260814003500_line_self_serve_setup_contract_test 68
+PASS 20260814010908_line_chat_runtime_contract_test 94
+PASS 20260906003219_post_core100_notification_durability_test 31
+PASS commercial_atomic_staff_invite_test 38
+PASS commercial_auth_authority_rollback_guard_negative_test 1
+PASS commercial_auth_authority_test 65
+PASS commercial_core_tenant_fks_test 40
+PASS commercial_function_execution_test 20
+PASS commercial_legacy_quarantine_test 27
+PASS commercial_pr11_performance_rls_test 52
+PASS commercial_privileges_test 40
+PASS commercial_report_operational_tenant_fks_test 81
+PASS commercial_rls_tenant_isolation_test 20
+PASS os_customer_stat_authority_test 83
+PASS os_daily_report_aggregate_authority_test 85
+PASS public_booking_atomic_behavior_test 41
+PASS public_booking_atomic_v1_test 12
+PASS public_reservation_price_snapshot_test 32
+PASS reservation_optimistic_concurrency_test 8
+PASS 26 pgTAP suites, 1115 assertions
+PASS PG17/PostgREST role denial, parallel replay, occupied slot, auto assignment, buffer, blocks, shift and atomic counts
+PASS #200 rollback: two writer permissions revoked/restored, authorized replay and five table snapshots preserved
+PASS pinned Supabase CLI 2.109.0, final PG17 public generated type parity; normalized SHA256 2ffdeaf353ba8ffa6dc784405afa3bab2ac8d9bd9e19afd8e11128a4dc939185

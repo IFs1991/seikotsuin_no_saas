@@ -1,3 +1,5 @@
+import type { SupabaseServerClient } from '@/lib/supabase';
+import { normalizeMenuOptions } from '@/app/api/menu-options';
 import { DEFAULT_SETTINGS } from '@/lib/admin-settings/defaults';
 import { RESERVATION_CONFLICT_STATUS_FILTER } from '@/lib/reservations/conflict';
 import {
@@ -56,7 +58,7 @@ type ClinicSettingRow = Pick<
 >;
 type MenuRow = Pick<
   Database['public']['Tables']['menus']['Row'],
-  'id' | 'duration_minutes'
+  'id' | 'duration_minutes' | 'options'
 >;
 type ResourceRow = Pick<
   Database['public']['Tables']['resources']['Row'],
@@ -102,6 +104,7 @@ type DayWorkingHours = {
 export type PublicAvailabilityResourceId = string | 'any';
 
 export type PublicAvailabilityParams = {
+  optionIds?: string[];
   menuId: string;
   resourceId: PublicAvailabilityResourceId;
   dateFrom: string;
@@ -130,6 +133,27 @@ export class AvailabilityValidationError extends Error {
     super(message);
     this.name = 'AvailabilityValidationError';
   }
+}
+
+export function resolvePublicBookingOptions(
+  catalog: unknown,
+  ids: string[] = []
+) {
+  const available = normalizeMenuOptions(catalog);
+  return ids.map(id => {
+    const matches = available.filter(
+      option => option.id === id && option.isActive
+    );
+    if (matches.length !== 1)
+      throw new AvailabilityValidationError('Selected option is unavailable');
+    const option = matches[0];
+    return {
+      optionId: id,
+      name: option.name,
+      priceDelta: option.priceDelta,
+      durationDeltaMinutes: option.durationDeltaMinutes,
+    };
+  });
 }
 
 export class AvailabilityMenuNotFoundError extends Error {
@@ -281,7 +305,7 @@ function overlaps(startA: Date, endA: Date, startB: Date, endB: Date): boolean {
   return startA.getTime() < endB.getTime() && endA.getTime() > startB.getTime();
 }
 
-function normalizeClinicHours(settings: unknown): ClinicHoursSettings {
+export function normalizeClinicHours(settings: unknown): ClinicHoursSettings {
   const fallback = DEFAULT_SETTINGS.clinic_hours;
   const source = isRecord(settings) ? settings : fallback;
   const fallbackRecord = fallback as Record<string, unknown>;
@@ -303,7 +327,9 @@ function normalizeClinicHours(settings: unknown): ClinicHoursSettings {
   return { hoursByDay, holidays, specialClosures };
 }
 
-function normalizeBookingCalendar(settings: unknown): BookingCalendarSettings {
+export function normalizeBookingCalendar(
+  settings: unknown
+): BookingCalendarSettings {
   const fallback = DEFAULT_SETTINGS.booking_calendar;
   const source = isRecord(settings) ? settings : fallback;
   const fallbackRecord = fallback as Record<string, unknown>;
@@ -415,7 +441,7 @@ function isWithinAdvanceWindow(
 
 function isSlotBoundary(start: Date, slotMinutes: number): boolean {
   const minutes = getJSTMinutesOfDay(start);
-  return minutes % slotMinutes === 0;
+  return start.getTime() % 60_000 === 0 && minutes % slotMinutes === 0;
 }
 
 function buildSlotsForDay(
@@ -437,7 +463,11 @@ function buildSlotsForDay(
   for (const range of workingHours.ranges) {
     const rangeStart = toMinuteOfDay(range.start);
     const rangeEnd = toMinuteOfDay(range.end);
-    for (let current = rangeStart; current < rangeEnd; current += slotMinutes) {
+    for (
+      let current = Math.ceil(rangeStart / slotMinutes) * slotMinutes;
+      current < rangeEnd;
+      current += slotMinutes
+    ) {
       candidateStarts.add(current);
     }
   }
@@ -520,6 +550,55 @@ function findAvailableResourceIds(
   });
 }
 
+export function validatePublicBookingInterval(
+  startIso: string,
+  endIso: string,
+  hours: ClinicHoursSettings,
+  calendar: BookingCalendarSettings,
+  now: Date
+) {
+  const start = new Date(startIso);
+  const end = new Date(endIso);
+
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+    throw new PublicBookingTimeValidationError('Invalid reservation time');
+  }
+
+  if (start.getTime() <= now.getTime()) {
+    throw new PublicBookingTimeValidationError(
+      'Requested time must be in the future'
+    );
+  }
+
+  if (!isWithinAdvanceWindow(start, calendar, now)) {
+    throw new PublicBookingTimeValidationError(
+      'Requested time is outside the booking window'
+    );
+  }
+
+  if (!isSlotBoundary(start, calendar.slotMinutes)) {
+    throw new PublicBookingTimeValidationError(
+      'Requested time is outside the configured slot boundary'
+    );
+  }
+
+  const date = toJSTDateString(start);
+  const startMinutes = getJSTMinutesOfDay(start);
+  const endMinutes = getJSTMinutesOfDay(end);
+  const workingHours = getDayWorkingHours(hours, date);
+
+  if (
+    workingHours.isClosed ||
+    toJSTDateString(end) !== date ||
+    endMinutes <= startMinutes ||
+    !rangesContainSlot(workingHours.ranges, startMinutes, endMinutes)
+  ) {
+    throw new PublicBookingTimeValidationError(
+      'Requested time is outside clinic hours'
+    );
+  }
+}
+
 export class PublicAvailabilityService {
   constructor(
     private readonly client: PublicAvailabilityClient,
@@ -543,8 +622,12 @@ export class PublicAvailabilityService {
     }
 
     const resourceIds = resources.map(resource => resource.id);
+    const options = resolvePublicBookingOptions(menu.options, params.optionIds);
     const durationMinutes =
-      menu.duration_minutes ?? DEFAULT_MENU_DURATION_MINUTES;
+      (menu.duration_minutes ?? DEFAULT_MENU_DURATION_MINUTES) +
+      options.reduce((sum, option) => sum + option.durationDeltaMinutes, 0);
+    if (!Number.isSafeInteger(durationMinutes) || durationMinutes <= 0)
+      throw new AvailabilityValidationError('Invalid menu duration');
     const rangeStart = parseJSTDateStart(params.dateFrom);
     const rangeEnd = parseJSTDateStart(addJSTCalendarDays(params.dateTo, 1));
     const [reservations, blocks] =
@@ -590,46 +673,13 @@ export class PublicAvailabilityService {
     endIso: string
   ): Promise<void> {
     const settings = await this.loadSettings();
-    const start = new Date(startIso);
-    const end = new Date(endIso);
-    const now = this.now();
-
-    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
-      throw new PublicBookingTimeValidationError('Invalid reservation time');
-    }
-
-    if (start.getTime() <= now.getTime()) {
-      throw new PublicBookingTimeValidationError(
-        'Requested time must be in the future'
-      );
-    }
-
-    if (!isWithinAdvanceWindow(start, settings.bookingCalendar, now)) {
-      throw new PublicBookingTimeValidationError(
-        'Requested time is outside the booking window'
-      );
-    }
-
-    if (!isSlotBoundary(start, settings.bookingCalendar.slotMinutes)) {
-      throw new PublicBookingTimeValidationError(
-        'Requested time is outside the configured slot boundary'
-      );
-    }
-
-    const date = toJSTDateString(start);
-    const startMinutes = getJSTMinutesOfDay(start);
-    const endMinutes = getJSTMinutesOfDay(end);
-    const workingHours = getDayWorkingHours(settings.clinicHours, date);
-
-    if (
-      workingHours.isClosed ||
-      endMinutes <= startMinutes ||
-      !rangesContainSlot(workingHours.ranges, startMinutes, endMinutes)
-    ) {
-      throw new PublicBookingTimeValidationError(
-        'Requested time is outside clinic hours'
-      );
-    }
+    validatePublicBookingInterval(
+      startIso,
+      endIso,
+      settings.clinicHours,
+      settings.bookingCalendar,
+      this.now()
+    );
   }
 
   private async loadSettings(): Promise<LoadedSettings> {
@@ -657,7 +707,7 @@ export class PublicAvailabilityService {
 
   private async loadMenu(menuId: string): Promise<MenuRow> {
     const { data, error } = await toFilterBuilder(
-      this.client.from('menus').select('id, duration_minutes')
+      this.client.from('menus').select('id, duration_minutes, options')
     )
       .eq('id', menuId)
       .eq('clinic_id', this.clinicId)
@@ -747,5 +797,55 @@ export class PublicAvailabilityService {
     }
 
     return (data ?? []) as BlockRangeRow[];
+  }
+}
+
+export async function filterBookableSlots(
+  client: SupabaseServerClient,
+  clinicId: string,
+  menuId: string,
+  availability: PublicAvailabilityResult,
+  optionIds: string[] = []
+) {
+  for (const day of availability.days) {
+    const offered = day.slots.filter(slot => slot.available);
+    if (!offered.length) continue;
+    const starts = offered.map(slot =>
+      jstDateTimeToDate(day.date, slot.start).toISOString()
+    );
+    const candidates = new Map<number, Set<string>>();
+    const pageSize = 500;
+    for (let from = 0; from < starts.length; from += 24) {
+      const batch = starts.slice(from, from + 24);
+      for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await client
+          .rpc(
+            'public_booking_candidates_v1',
+            {
+              p_clinic: clinicId,
+              p_menu: menuId,
+              p_starts: batch,
+              p_options: optionIds,
+            },
+            { get: true }
+          )
+          .order('slot_start')
+          .order('resource_id')
+          .range(offset, offset + pageSize - 1);
+        if (error) throw new Error('Failed to read public booking candidates');
+        for (const row of data) {
+          const at = Date.parse(row.slot_start);
+          const ids = candidates.get(at) ?? new Set<string>();
+          ids.add(row.resource_id);
+          candidates.set(at, ids);
+        }
+        if (data.length < pageSize) break;
+      }
+    }
+    offered.forEach((slot, i) => {
+      const ids = candidates.get(Date.parse(starts[i]));
+      slot.resource_ids = slot.resource_ids.filter(id => ids?.has(id));
+      slot.available = slot.resource_ids.length > 0;
+    });
   }
 }

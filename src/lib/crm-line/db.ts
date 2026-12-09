@@ -132,6 +132,12 @@ type CrmFunctions = {
       updated_at: string;
     }>;
   };
+  claim_priced_staff_availability_v1: {
+    Args: CrmFunctions['create_staff_availability_reservation']['Args'] & {
+      p_expected_price: number | null;
+    };
+    Returns: CrmFunctions['create_staff_availability_reservation']['Returns'];
+  };
   finalize_staff_availability_delivery: {
     Args: {
       p_clinic_id: string;

@@ -7,10 +7,10 @@
     "clientModule records an explicit use-client directive, not the full import graph."
   ],
   "summary": {
-    "scannedSourceFiles": 690,
+    "scannedSourceFiles": 692,
     "catalogTables": 86,
     "catalogTablesWithLiteralReferences": 68,
-    "literalRpcNames": 38
+    "literalRpcNames": 42
   },
   "tables": [
     {
@@ -215,7 +215,7 @@
         },
         {
           "path": "src/lib/services/public-availability-service.ts",
-          "line": 736,
+          "line": 786,
           "clientModule": false
         },
         {
@@ -456,7 +456,7 @@
         },
         {
           "path": "src/lib/services/staff-availability-service.ts",
-          "line": 145,
+          "line": 149,
           "clientModule": false
         }
       ]
@@ -467,7 +467,7 @@
       "calls": [
         {
           "path": "src/app/api/public/booking-form/route.ts",
-          "line": 57,
+          "line": 58,
           "clientModule": false
         },
         {
@@ -496,8 +496,13 @@
           "clientModule": false
         },
         {
+          "path": "src/lib/services/atomic-public-booking.ts",
+          "line": 125,
+          "clientModule": false
+        },
+        {
           "path": "src/lib/services/public-availability-service.ts",
-          "line": 637,
+          "line": 687,
           "clientModule": false
         },
         {
@@ -991,12 +996,12 @@
         },
         {
           "path": "src/lib/services/staff-availability-service.ts",
-          "line": 169,
+          "line": 173,
           "clientModule": false
         },
         {
           "path": "src/lib/services/staff-availability-service.ts",
-          "line": 333,
+          "line": 337,
           "clientModule": false
         }
       ]
@@ -1607,8 +1612,13 @@
           "clientModule": false
         },
         {
+          "path": "src/lib/services/atomic-public-booking.ts",
+          "line": 130,
+          "clientModule": false
+        },
+        {
           "path": "src/lib/services/public-availability-service.ts",
-          "line": 660,
+          "line": 710,
           "clientModule": false
         },
         {
@@ -2148,7 +2158,7 @@
         },
         {
           "path": "src/lib/services/public-availability-service.ts",
-          "line": 714,
+          "line": 764,
           "clientModule": false
         },
         {
@@ -2248,7 +2258,7 @@
         },
         {
           "path": "src/lib/services/staff-availability-service.ts",
-          "line": 179,
+          "line": 183,
           "clientModule": false
         }
       ]
@@ -2428,6 +2438,11 @@
           "clientModule": false
         },
         {
+          "path": "src/lib/services/atomic-public-booking.ts",
+          "line": 141,
+          "clientModule": false
+        },
+        {
           "path": "src/lib/services/patient-staff-preference-service.ts",
           "line": 83,
           "clientModule": false
@@ -2439,7 +2454,7 @@
         },
         {
           "path": "src/lib/services/public-availability-service.ts",
-          "line": 680,
+          "line": 730,
           "clientModule": false
         },
         {
@@ -2459,7 +2474,7 @@
         },
         {
           "path": "src/lib/services/staff-availability-service.ts",
-          "line": 209,
+          "line": 213,
           "clientModule": false
         },
         {
@@ -3674,6 +3689,16 @@
       ]
     },
     {
+      "name": "claim_priced_staff_availability_v1",
+      "calls": [
+        {
+          "path": "src/lib/services/staff-availability-service.ts",
+          "line": 419,
+          "clientModule": false
+        }
+      ]
+    },
+    {
       "name": "close_line_setup_session",
       "calls": [
         {
@@ -3714,11 +3739,21 @@
       ]
     },
     {
+      "name": "create_public_reservation_v1",
+      "calls": [
+        {
+          "path": "src/lib/services/atomic-public-booking.ts",
+          "line": 227,
+          "clientModule": false
+        }
+      ]
+    },
+    {
       "name": "create_staff_availability_event",
       "calls": [
         {
           "path": "src/lib/services/staff-availability-service.ts",
-          "line": 261,
+          "line": 265,
           "clientModule": false
         }
       ]
@@ -3728,7 +3763,7 @@
       "calls": [
         {
           "path": "src/lib/services/staff-availability-service.ts",
-          "line": 395,
+          "line": 415,
           "clientModule": false
         }
       ]
@@ -3803,7 +3838,7 @@
       "calls": [
         {
           "path": "src/lib/services/staff-availability-service.ts",
-          "line": 292,
+          "line": 296,
           "clientModule": false
         }
       ]
@@ -3824,6 +3859,16 @@
         {
           "path": "src/lib/line/public-booking.ts",
           "line": 47,
+          "clientModule": false
+        }
+      ]
+    },
+    {
+      "name": "get_public_booking_replay_v1",
+      "calls": [
+        {
+          "path": "src/lib/services/atomic-public-booking.ts",
+          "line": 103,
           "clientModule": false
         }
       ]
@@ -3904,6 +3949,16 @@
         {
           "path": "src/lib/line/webhook-service.ts",
           "line": 102,
+          "clientModule": false
+        }
+      ]
+    },
+    {
+      "name": "public_booking_candidates_v1",
+      "calls": [
+        {
+          "path": "src/lib/services/public-availability-service.ts",
+          "line": 822,
           "clientModule": false
         }
       ]
@@ -4185,7 +4240,7 @@
         },
         {
           "path": "src/lib/services/staff-availability-service.ts",
-          "line": 154,
+          "line": 158,
           "clientModule": false
         }
       ]
@@ -4265,7 +4320,7 @@
       "calls": [
         {
           "path": "src/lib/services/staff-availability-service.ts",
-          "line": 345,
+          "line": 349,
           "clientModule": false
         }
       ]
@@ -4275,7 +4330,7 @@
       "calls": [
         {
           "path": "src/lib/services/staff-availability-service.ts",
-          "line": 320,
+          "line": 324,
           "clientModule": false
         }
       ]

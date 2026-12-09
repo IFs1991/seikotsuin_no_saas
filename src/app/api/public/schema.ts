@@ -25,6 +25,11 @@ export const menusQuerySchema = z.object({
 
 export type MenusQueryDTO = z.infer<typeof menusQuerySchema>;
 
+const optionIdsSchema = z
+  .array(z.string().min(1).max(100))
+  .max(20)
+  .refine(ids => ids.length === new Set(ids).size, 'Duplicate option');
+
 // ================================================================
 // GET /api/public/resources - Public Resource Listing
 // ================================================================
@@ -45,6 +50,7 @@ const dateOnlySchema = z
   .refine(isJSTDateString, 'date must be a valid YYYY-MM-DD calendar date');
 
 export const availabilityQuerySchema = z.object({
+  option_ids: optionIdsSchema.optional(),
   clinic_id: clinicIdSchema,
   menu_id: z.string().uuid('menu_id must be a valid UUID'),
   resource_id: z.union([
@@ -109,6 +115,8 @@ const bookingFormResponseValueSchema = z.union([
 ]);
 
 export const reservationCreateSchema = z.object({
+  option_ids: optionIdsSchema.optional(),
+  expected_price: z.number().nonnegative().finite().optional(),
   clinic_id: clinicIdSchema,
   customer_name: z
     .string()
@@ -137,6 +145,12 @@ export const reservationCreateSchema = z.object({
     .regex(
       /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/,
       'start_time must be ISO 8601 format with timezone offset'
+    )
+    .refine(
+      value =>
+        isJSTDateString(value.slice(0, 10)) &&
+        Number.isFinite(Date.parse(value)),
+      'Invalid timestamp'
     ),
   notes: z
     .string()

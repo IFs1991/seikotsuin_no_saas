@@ -47,6 +47,7 @@ export const DEFAULT_SETTINGS: Record<
     maxConcurrent: 3,
     weekStartDay: 1,
     allowOnlineBooking: false,
+    autoConfirm: false,
     maxAdvanceBookingDays: 30,
     minAdvanceBookingHours: 2,
     allowCancellation: true,

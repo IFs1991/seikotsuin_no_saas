@@ -648,6 +648,16 @@ describe('commercial PR-10 mutating route policy', () => {
     );
   });
 
+  it('rejects both public booking RPCs when p_clinic differs from the guarded clinic', () => {
+    const result = runVerifier('public-booking-rpc-clinic-target');
+    expect(result.status).toBe(1);
+    for (const method of ['POST', 'PATCH']) {
+      expect(result.output).toContain(
+        `COMM-ROUTE-004: ${method} /api/example has no approved clinic scope gate`
+      );
+    }
+  });
+
   it('rejects a nonempty scope collection unbound from the write target', () => {
     expectContractFailure(
       runVerifier('unbound-scope-collection-target'),

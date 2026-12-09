@@ -11,6 +11,7 @@ import { useUserProfile } from '@/hooks/useUserProfile';
 import { AdminMessage } from './AdminMessage';
 
 interface BookingSettings {
+  autoConfirm: boolean;
   slotMinutes: number;
   maxAdvanceBookingDays: number;
   minAdvanceBookingHours: number;
@@ -37,7 +38,6 @@ interface OnlineBookingSettings {
   allowGuestBooking: boolean;
   requirePhone: boolean;
   requireNote: boolean;
-  autoConfirm: boolean;
   showStaffSelection: boolean;
   showServiceSelection: boolean;
   customMessage: string;
@@ -50,6 +50,7 @@ interface NotificationSettings {
 }
 
 const initialBookingData: BookingSettings = {
+  autoConfirm: false,
   slotMinutes: 30,
   maxAdvanceBookingDays: 30,
   minAdvanceBookingHours: 2,
@@ -70,7 +71,6 @@ const initialOnlineData: OnlineBookingSettings = {
   allowGuestBooking: false,
   requirePhone: true,
   requireNote: false,
-  autoConfirm: false,
   showStaffSelection: true,
   showServiceSelection: true,
   customMessage: '予約確認後、確定メールをお送りします。',
@@ -446,9 +446,9 @@ export function BookingCalendarSettings({
                 <label className='flex items-center space-x-2'>
                   <input
                     type='checkbox'
-                    checked={onlineSettings.autoConfirm}
+                    checked={bookingSettings.autoConfirm}
                     onChange={e =>
-                      updateOnline({ autoConfirm: e.target.checked })
+                      updateBooking({ autoConfirm: e.target.checked })
                     }
                     className='rounded border-gray-300'
                   />

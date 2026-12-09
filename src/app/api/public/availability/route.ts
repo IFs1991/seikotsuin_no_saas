@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { atomicBookingEnabled } from '@/lib/services/public-booking-rollout';
 import { availabilityQuerySchema } from '../schema';
 import {
   createPublicClinicContext,
@@ -10,6 +11,7 @@ import {
   AvailabilityMenuNotFoundError,
   AvailabilityResourceNotFoundError,
   AvailabilityValidationError,
+  filterBookableSlots,
   PublicAvailabilityService,
 } from '@/lib/services/public-availability-service';
 
@@ -21,6 +23,7 @@ export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const parsed = availabilityQuerySchema.safeParse({
+      option_ids: searchParams.getAll('option_id'),
       clinic_id: searchParams.get('clinic_id'),
       menu_id: searchParams.get('menu_id'),
       resource_id: searchParams.get('resource_id'),
@@ -40,6 +43,13 @@ export async function GET(request: NextRequest) {
     }
 
     const { clinic_id, menu_id, resource_id, date_from, date_to } = parsed.data;
+    const atomic = atomicBookingEnabled();
+    if (!atomic && parsed.data.option_ids?.length) {
+      return NextResponse.json(
+        { success: false, error: 'Options unavailable for this booking flow' },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
 
     let clinicCtx;
     try {
@@ -65,10 +75,19 @@ export async function GET(request: NextRequest) {
     try {
       const availability = await service.getAvailability({
         menuId: menu_id,
+        optionIds: parsed.data.option_ids,
         resourceId: resource_id,
         dateFrom: date_from,
         dateTo: date_to,
       });
+      if (atomic)
+        await filterBookableSlots(
+          clinicCtx.client,
+          clinic_id,
+          menu_id,
+          availability,
+          parsed.data.option_ids
+        );
 
       return NextResponse.json(
         {

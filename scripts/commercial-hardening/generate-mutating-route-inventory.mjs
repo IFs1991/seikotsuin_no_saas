@@ -5873,6 +5873,23 @@ function collectApprovedEvidence(checker, startNode, sourceFile, observed) {
           callee.name.text === 'rpc' &&
           node.arguments[1]
         ) {
+          const rpc = node.arguments[0];
+          if (
+            ts.isStringLiteral(rpc) &&
+            [
+              'create_public_reservation_v1',
+              'get_public_booking_replay_v1',
+            ].includes(rpc.text)
+          ) {
+            const target = resolveStableStaticObjectProperty(
+              node.arguments[1],
+              'p_clinic',
+              node
+            );
+            if (target)
+              pushClinicSink(state, target, checkpointBindings, 'p_clinic');
+            else state.complete = false;
+          }
           collectClinicPayloadSinks(
             node.arguments[1],
             state,

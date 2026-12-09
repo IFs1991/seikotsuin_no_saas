@@ -166,19 +166,17 @@ let turnstileScriptPromise: Promise<void> | null = null;
 const getFirstParam = (value: string | string[] | undefined) =>
   Array.isArray(value) ? value[0] : value;
 
-const formatPrice = (price: number | null) =>
-  typeof price === 'number' && Number.isFinite(price) && price >= 0
-    ? `${price.toLocaleString()}円`
-    : '料金未設定';
+const isValidPrice = (price: number | null | undefined): price is number =>
+  typeof price === 'number' && Number.isFinite(price) && price >= 0;
 
-const getResourceNominationFee = (
-  resource: PublicResource | null | undefined
-) =>
-  typeof resource?.nomination_fee === 'number' &&
-  Number.isFinite(resource.nomination_fee) &&
-  resource.nomination_fee > 0
-    ? resource.nomination_fee
-    : 0;
+const formatPrice = (price: number | null) =>
+  isValidPrice(price) ? `${price.toLocaleString()}円` : '料金未設定';
+
+const getResourceNominationFee = (resource: PublicResource | null) => {
+  if (!resource) return null;
+  const fee = resource.nomination_fee ?? 0;
+  return isValidPrice(fee) ? fee : null;
+};
 
 const formatDateLabel = (date: string) => {
   const parsed = new Date(`${date}T00:00:00+09:00`);
@@ -690,6 +688,7 @@ export function PublicBookingForm({
     null
   );
   const [loading, setLoading] = useState(true);
+  const [catalogRevision, setCatalogRevision] = useState(0);
   const [availabilityLoading, setAvailabilityLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [availabilityError, setAvailabilityError] = useState<string | null>(
@@ -732,6 +731,9 @@ export function PublicBookingForm({
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [turnstileResetSignal, setTurnstileResetSignal] = useState(0);
   const [captchaFallbackRequired, setCaptchaFallbackRequired] = useState(false);
+  const useDedicatedEventSlot =
+    Boolean(activeAvailabilityEventId) &&
+    bookingData?.bookingForm.atomic_pricing === true;
 
   useEffect(() => {
     const nextEventId = availabilityEventId ?? null;
@@ -755,6 +757,11 @@ export function PublicBookingForm({
       setLoadError(null);
       try {
         const urls = buildPublicBookingUrls(clinicId);
+        if (catalogRevision) {
+          const refresh = '&quote_revision=' + Date.now();
+          urls.menus += refresh;
+          urls.resources += refresh;
+        }
         const [menuData, resourceData, bookingFormData] = await Promise.all([
           fetchJson<{ clinic_name: string; menus: PublicMenu[] }>(
             urls.menus,
@@ -787,7 +794,9 @@ export function PublicBookingForm({
         setBookingData(nextData);
         setFormData(prev => ({
           ...prev,
-          menuId: prev.menuId || nextData.menus[0]?.id || '',
+          menuId: nextData.menus.some(menu => menu.id === prev.menuId)
+            ? prev.menuId
+            : (nextData.menus[0]?.id ?? ''),
           resourceId: ANY_RESOURCE_ID,
         }));
       } catch (error) {
@@ -808,7 +817,7 @@ export function PublicBookingForm({
     load();
 
     return () => controller.abort();
-  }, [bookingFormOverride, clinicId]);
+  }, [bookingFormOverride, clinicId, catalogRevision]);
 
   useEffect(() => {
     const liffId = bookingData?.bookingForm.liff_id;
@@ -942,6 +951,10 @@ export function PublicBookingForm({
   }, [bookingData?.bookingForm.turnstile_site_key, lineIdToken]);
 
   useEffect(() => {
+    if (useDedicatedEventSlot) {
+      setAvailabilityLoading(false);
+      return;
+    }
     if (!clinicId || !formData.menuId || !formData.resourceId) return;
 
     const controller = new AbortController();
@@ -984,7 +997,13 @@ export function PublicBookingForm({
     loadAvailability();
 
     return () => controller.abort();
-  }, [clinicId, formData.menuId, formData.resourceId, todayString]);
+  }, [
+    clinicId,
+    formData.menuId,
+    formData.resourceId,
+    todayString,
+    useDedicatedEventSlot,
+  ]);
 
   const menus = bookingData?.menus ?? EMPTY_MENUS;
   const resources = bookingData?.resources ?? EMPTY_RESOURCES;
@@ -1006,16 +1025,12 @@ export function PublicBookingForm({
   const staffNominationFee = isStaffRequested
     ? getResourceNominationFee(selectedResource)
     : 0;
-  const configuredMenuPrice =
-    selectedMenu !== null &&
-    typeof selectedMenu.price === 'number' &&
-    Number.isFinite(selectedMenu.price) &&
-    selectedMenu.price >= 0
-      ? selectedMenu.price
-      : null;
+  const configuredMenuPrice = isValidPrice(selectedMenu?.price)
+    ? selectedMenu.price
+    : null;
   const totalScheduledPrice =
-    configuredMenuPrice !== null
-      ? configuredMenuPrice + staffNominationFee
+    configuredMenuPrice !== null && staffNominationFee !== null
+      ? Number((configuredMenuPrice + staffNominationFee).toFixed(2))
       : null;
 
   const selectedDay = useMemo(
@@ -1030,6 +1045,19 @@ export function PublicBookingForm({
       ) ?? null,
     [formData.time, selectedDay]
   );
+  const lockedEvent =
+    availabilityEventState.status === 'ready'
+      ? availabilityEventState.event
+      : null;
+  const lockedTime = lockedEvent
+    ? getJSTEventParts(lockedEvent.availableDatetime)
+    : null;
+  const matchesEventSlot =
+    lockedEvent !== null &&
+    lockedEvent.eventId === activeAvailabilityEventId &&
+    formData.resourceId === lockedEvent.staffId &&
+    formData.date === lockedTime?.date &&
+    formData.time === lockedTime?.time;
   const hasQuestionStep =
     bookingForm.questions.length > 0 || bookingForm.consents.length > 0;
   const isTurnstileRequired = Boolean(
@@ -1043,6 +1071,11 @@ export function PublicBookingForm({
   );
 
   const hasBookableChoices = menus.length > 0 && resources.length > 0;
+  const supportsReplay =
+    bookingForm.atomic_pricing === true && !activeAvailabilityEventId;
+  const submitAttempt = useRef<{ fingerprint: string; key: string } | null>(
+    null
+  );
   const canContinue = useMemo(() => {
     if (
       activeAvailabilityEventId &&
@@ -1063,14 +1096,8 @@ export function PublicBookingForm({
     }
     if (step === 3) {
       if (availabilityEventState.status === 'ready') {
-        const fixed = getJSTEventParts(
-          availabilityEventState.event.availableDatetime
-        );
-        return Boolean(
-          selectedSlot &&
-          formData.resourceId === availabilityEventState.event.staffId &&
-          formData.date === fixed.date &&
-          formData.time === fixed.time
+        return (
+          matchesEventSlot && (useDedicatedEventSlot || selectedSlot !== null)
         );
       }
       return Boolean(formData.date && formData.time);
@@ -1138,7 +1165,10 @@ export function PublicBookingForm({
       return (
         !submitting &&
         !previewMode &&
-        (!isTurnstileRequired || Boolean(turnstileToken))
+        (!bookingForm.atomic_pricing || totalScheduledPrice !== null) &&
+        (!isTurnstileRequired ||
+          Boolean(turnstileToken) ||
+          (supportsReplay && submitAttempt.current !== null))
       );
     }
     return false;
@@ -1149,12 +1179,16 @@ export function PublicBookingForm({
     consentResponses,
     formData,
     isTurnstileRequired,
+    matchesEventSlot,
     previewMode,
     questionResponses,
     selectedSlot,
     step,
     submitting,
+    supportsReplay,
+    totalScheduledPrice,
     turnstileToken,
+    useDedicatedEventSlot,
   ]);
 
   const setField = useCallback(
@@ -1194,6 +1228,7 @@ export function PublicBookingForm({
   );
 
   const validateSelectedSlot = useCallback(async () => {
+    if (useDedicatedEventSlot) return matchesEventSlot;
     if (
       !clinicId ||
       !formData.menuId ||
@@ -1222,6 +1257,8 @@ export function PublicBookingForm({
     formData.menuId,
     formData.resourceId,
     formData.time,
+    matchesEventSlot,
+    useDedicatedEventSlot,
   ]);
 
   const handleSelectSlot = useCallback(
@@ -1280,51 +1317,82 @@ export function PublicBookingForm({
     setSubmitState({ status: 'idle', message: null });
 
     try {
-      const stillAvailable = await validateSelectedSlot();
+      const payload = {
+        clinic_id: clinicId,
+        customer_name: formData.customerName.trim(),
+        customer_name_kana: formData.customerNameKana.trim() || undefined,
+        customer_phone: formData.customerPhone.trim() || undefined,
+        customer_email: formData.customerEmail.trim() || undefined,
+        birth_date: formData.birthDate.trim() || undefined,
+        gender: formData.gender.trim() || undefined,
+        menu_id: formData.menuId,
+        resource_id: formData.resourceId,
+        start_time: createStartTimeIso(formData.date, formData.time),
+        notes: formData.notes.trim() || undefined,
+        intake_responses: Object.entries(questionResponses).map(
+          ([id, value]) => ({ id, value })
+        ),
+        consents: consentResponses,
+        campaign_id: normalizedCampaignId,
+        availability_event_id:
+          availabilityEventState.status === 'ready'
+            ? (activeAvailabilityEventId ?? undefined)
+            : undefined,
+        expected_price: bookingForm.atomic_pricing
+          ? (totalScheduledPrice ?? undefined)
+          : undefined,
+      };
+      const fingerprint = JSON.stringify(payload);
+      const prior = supportsReplay ? submitAttempt.current : null;
+      const retry = prior?.fingerprint === fingerprint;
+      const stillAvailable = retry || (await validateSelectedSlot());
       if (!stillAvailable) {
         throw new Error('選択した枠は受付できなくなりました');
       }
 
-      if (isTurnstileRequired && !turnstileToken) {
+      if (!retry && isTurnstileRequired && !turnstileToken) {
         throw new Error('スパム対策の確認が完了していません');
       }
 
+      const headers = new Headers({
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      });
+      if (supportsReplay) {
+        const key =
+          retry && prior
+            ? prior.key
+            : Array.from(crypto.getRandomValues(new Uint8Array(24)), byte =>
+                byte.toString(16).padStart(2, '0')
+              ).join('');
+        submitAttempt.current = { fingerprint, key };
+        headers.set('Idempotency-Key', key);
+      }
       const response = await fetch('/api/public/reservations', {
         method: 'POST',
-        headers: {
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-        },
+        headers,
         body: JSON.stringify({
-          clinic_id: clinicId,
-          customer_name: formData.customerName.trim(),
-          customer_name_kana: formData.customerNameKana.trim() || undefined,
-          customer_phone: formData.customerPhone.trim() || undefined,
-          customer_email: formData.customerEmail.trim() || undefined,
-          birth_date: formData.birthDate.trim() || undefined,
-          gender: formData.gender.trim() || undefined,
-          menu_id: formData.menuId,
-          resource_id: formData.resourceId,
-          start_time: createStartTimeIso(formData.date, formData.time),
-          notes: formData.notes.trim() || undefined,
-          intake_responses: Object.entries(questionResponses).map(
-            ([id, value]) => ({ id, value })
-          ),
-          consents: consentResponses,
+          ...payload,
           line_id_token: lineIdToken ?? undefined,
-          turnstile_token: isTurnstileRequired ? turnstileToken : undefined,
-          campaign_id: normalizedCampaignId,
-          availability_event_id:
-            availabilityEventState.status === 'ready'
-              ? (activeAvailabilityEventId ?? undefined)
-              : undefined,
+          turnstile_token: isTurnstileRequired
+            ? (turnstileToken ?? undefined)
+            : undefined,
         }),
       });
       const json = (await response.json()) as ApiEnvelope<{
         reservation_id: string;
+        status: 'confirmed' | 'unconfirmed';
       }>;
 
       if (!response.ok || !json.success) {
+        if (json.success === false && json.code === 'YS008') {
+          submitAttempt.current = null;
+          setCatalogRevision(value => value + 1);
+          setStep(1);
+          throw new Error(
+            '受付条件または料金が変わりました。メニューと担当者を再確認してください。'
+          );
+        }
         if (json.success === false && json.code === CAPTCHA_FAILED_CODE) {
           setCaptchaFallbackRequired(true);
           setTurnstileToken(null);
@@ -1344,7 +1412,10 @@ export function PublicBookingForm({
 
       setSubmitState({
         status: 'success',
-        message: '予約リクエストを受け付けました。',
+        message:
+          json.data.status === 'confirmed'
+            ? '予約が確定しました。'
+            : '院が確認するまで、予約は未確定です。',
         reservationId: json.data.reservation_id,
       });
       setStep(7);
@@ -1363,12 +1434,14 @@ export function PublicBookingForm({
     }
   }, [
     canContinue,
-    captchaFallbackRequired,
+    bookingForm.atomic_pricing,
     clinicId,
     formData,
     isTurnstileRequired,
     lineIdToken,
     normalizedCampaignId,
+    supportsReplay,
+    totalScheduledPrice,
     activeAvailabilityEventId,
     availabilityEventState,
     questionResponses,
@@ -1589,7 +1662,7 @@ export function PublicBookingForm({
                 <p className='font-semibold'>
                   {availabilityEventState.event.staffName}
                 </p>
-                {staffNominationFee > 0 && (
+                {staffNominationFee !== null && staffNominationFee > 0 && (
                   <p>指名料 +{formatPrice(staffNominationFee)}</p>
                 )}
                 <p>この通知枠では担当者を変更できません。</p>
@@ -1646,7 +1719,7 @@ export function PublicBookingForm({
                     <div className='font-semibold text-slate-950'>
                       {resource.name}
                     </div>
-                    {nominationFee > 0 && (
+                    {nominationFee !== null && nominationFee > 0 && (
                       <div className='mt-1 text-sm text-slate-600'>
                         指名料 +{formatPrice(nominationFee)}
                       </div>
@@ -1760,6 +1833,7 @@ export function PublicBookingForm({
 
           {!availabilityLoading &&
             availabilityEventState.status === 'ready' &&
+            !useDedicatedEventSlot &&
             !selectedSlot && (
               <div className='rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900'>
                 <p>
@@ -2013,7 +2087,7 @@ export function PublicBookingForm({
                 configuredMenuPrice !== null ? (
                   <>
                     <div>{formatPrice(totalScheduledPrice)}</div>
-                    {staffNominationFee > 0 && (
+                    {staffNominationFee !== null && staffNominationFee > 0 && (
                       <div className='mt-0.5 text-xs font-normal text-slate-500'>
                         内訳: メニュー {formatPrice(configuredMenuPrice)} +
                         指名料 {formatPrice(staffNominationFee)}
@@ -2023,7 +2097,7 @@ export function PublicBookingForm({
                 ) : (
                   <>
                     <div>料金未設定</div>
-                    {staffNominationFee > 0 && (
+                    {staffNominationFee !== null && staffNominationFee > 0 && (
                       <div className='mt-0.5 text-xs font-normal text-slate-500'>
                         指名料 +{formatPrice(staffNominationFee)}
                         （メニュー料金未設定）
@@ -2097,7 +2171,7 @@ export function PublicBookingForm({
             })}
           </dl>
           <div className='rounded-md bg-slate-50 p-3 text-sm leading-6 text-slate-700'>
-            送信時に空き枠を再確認します。院側で確認後、未確定予約として受け付けられます。
+            送信時に空き枠を再確認します。予約の確定状況は送信後に表示します。
           </div>
           {previewMode && (
             <div className='rounded-md border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-800'>
@@ -2126,11 +2200,9 @@ export function PublicBookingForm({
           <CheckCircle2 className='mx-auto h-12 w-12 text-emerald-600' />
           <div>
             <h2 className='text-xl font-semibold text-slate-950'>
-              {submitState.message}
+              予約リクエストを受け付けました。
             </h2>
-            <p className='mt-2 text-sm text-slate-600'>
-              院側で確認後、予約一覧には未確定予約として表示されます。
-            </p>
+            <p className='mt-2 text-sm text-slate-600'>{submitState.message}</p>
           </div>
           <div className='rounded-md bg-slate-50 p-3 text-sm text-slate-700'>
             予約番号: {submitState.reservationId}

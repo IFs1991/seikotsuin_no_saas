@@ -467,6 +467,119 @@ function setupClinicContext(supabase: unknown) {
 }
 
 describe('POST /api/public/reservations', () => {
+  it('rejects a keyed retry on an instance with atomic booking disabled before a legacy write', async () => {
+    const originalFlag = process.env.PUBLIC_BOOKING_ATOMIC_V1;
+    process.env.PUBLIC_BOOKING_ATOMIC_V1 = 'false';
+    const client = buildMockSupabase();
+    setupClinicContext(client);
+    try {
+      const response = await POST(
+        buildRequest(buildValidBody(), {
+          'Idempotency-Key': 'synthetic-request-capability-123456789',
+        })
+      );
+      expect(response.status).toBe(503);
+      expect(client.from).not.toHaveBeenCalledWith('customers');
+    } finally {
+      restoreEnvValue('PUBLIC_BOOKING_ATOMIC_V1', originalFlag);
+    }
+  });
+  it.each([false, true])(
+    'explains suspended booking before creating a customer (dedicated LINE event: %s)',
+    async dedicatedEvent => {
+      const previous = process.env.PUBLIC_BOOKING_ATOMIC_V1;
+      const originalSecret = process.env.PUBLIC_BOOKING_HMAC_SECRET;
+      process.env.PUBLIC_BOOKING_ATOMIC_V1 = 'suspended';
+      process.env.PUBLIC_BOOKING_HMAC_SECRET =
+        'synthetic-booking-test-key-with-32-bytes';
+      const client = buildMockSupabase();
+      const rpc = jest.fn().mockResolvedValue({ data: null, error: null });
+      setupClinicContext({ ...client, rpc });
+      mockVerifyLineIdTokenForClinic.mockResolvedValue({
+        ok: true,
+        credentialGenerationId: VALID_CAMPAIGN_ID,
+        lineUserId: 'subject',
+        displayName: 'Synthetic',
+      });
+      try {
+        const response = await POST(
+          buildRequest({
+            ...buildValidBody(),
+            ...(dedicatedEvent
+              ? {
+                  line_id_token: 'synthetic',
+                  availability_event_id: VALID_AVAILABILITY_EVENT_ID,
+                }
+              : {}),
+          })
+        );
+        expect(response.status).toBe(503);
+        expect(await response.json()).toMatchObject({
+          code: 'BOOKING_SUSPENDED',
+          error:
+            '現在、新規予約の受付を一時停止しています。時間をおいて再度お試しください。',
+        });
+        expect(rpc.mock.calls.map(call => call[0])).toEqual(
+          dedicatedEvent ? [] : ['get_public_booking_replay_v1']
+        );
+        expect(client.from).not.toHaveBeenCalledWith('customers');
+        expect(mockCreateStaffAvailabilityReservation).not.toHaveBeenCalled();
+      } finally {
+        restoreEnvValue('PUBLIC_BOOKING_ATOMIC_V1', previous);
+        restoreEnvValue('PUBLIC_BOOKING_HMAC_SECRET', originalSecret);
+      }
+    }
+  );
+
+  it('replays a committed operation before consuming a second CAPTCHA and binds it to verified LINE identity', async () => {
+    const originalFlag = process.env.PUBLIC_BOOKING_ATOMIC_V1;
+    const originalSecret = process.env.PUBLIC_BOOKING_HMAC_SECRET;
+    process.env.PUBLIC_BOOKING_ATOMIC_V1 = 'true';
+    process.env.PUBLIC_BOOKING_HMAC_SECRET =
+      'synthetic-booking-test-key-with-32-bytes';
+    const headers = {
+      'Idempotency-Key': 'synthetic-request-capability-123456789',
+    };
+    let digest: string | undefined;
+    const rpc = jest.fn((name: string, args: { p_digest: string }) => {
+      expect(name).toBe('get_public_booking_replay_v1');
+      digest ??= args.p_digest;
+      return digest === args.p_digest
+        ? { data: { reservation_id: VALID_RESERVATION_ID }, error: null }
+        : { data: null, error: { code: 'YS002' } };
+    });
+    setupClinicContext({ ...buildMockSupabase(), rpc });
+    try {
+      const identity = {
+        ok: true,
+        credentialGenerationId: VALID_CAMPAIGN_ID,
+        lineUserId: 'subject-a',
+        displayName: 'Synthetic',
+      };
+      mockVerifyLineIdTokenForClinic.mockResolvedValue(identity);
+      const body = { ...buildValidBody(), line_id_token: 'synthetic-a' };
+      expect((await POST(buildRequest(body, headers))).status).toBe(201);
+      expect(
+        (
+          await POST(
+            buildRequest({ ...body, turnstile_token: 'fresh' }, headers)
+          )
+        ).status
+      ).toBe(201);
+      mockVerifyLineIdTokenForClinic.mockResolvedValue({
+        ...identity,
+        lineUserId: 'subject-b',
+      });
+      expect((await POST(buildRequest(body, headers))).status).toBe(409);
+      expect((await POST(buildRequest(buildValidBody(), headers))).status).toBe(
+        409
+      );
+      expect(rpc).toHaveBeenCalledTimes(4);
+    } finally {
+      restoreEnvValue('PUBLIC_BOOKING_ATOMIC_V1', originalFlag);
+      restoreEnvValue('PUBLIC_BOOKING_HMAC_SECRET', originalSecret);
+    }
+  });
   let POST: (
     req: PublicReservationRouteRequest
   ) => Promise<PublicReservationRouteResponse>;
