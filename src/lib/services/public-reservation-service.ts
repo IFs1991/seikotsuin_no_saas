@@ -108,7 +108,18 @@ export interface MenuInfo {
   id: string;
   name: string;
   duration_minutes: number | null;
-  price: number | null;
+  price: number;
+}
+
+export interface VerifiedResourceInfo {
+  id: string;
+  nominationFee: number;
+}
+
+export interface PublicReservationPricingSnapshot {
+  isStaffRequested: boolean;
+  staffNominationFee: number;
+  price: number;
 }
 
 export interface CustomerResult {
@@ -138,6 +149,8 @@ export interface CreateReservationParams {
   endIso: string;
   notes: string | null;
   channel: string;
+  menuPrice: number;
+  staffNominationFee?: number;
   isStaffRequested?: boolean;
   intakeResponses?: IntakeResponseSnapshot[];
   campaignId?: string | null;
@@ -151,11 +164,12 @@ export interface ValidateBookingFormResponseParams {
 
 export interface AutoAssignedStaff {
   resourceId: string;
+  nominationFee: number;
 }
 
 type ResourceAssignmentCandidate = Pick<
   Database['public']['Tables']['resources']['Row'],
-  'id' | 'display_order' | 'created_at'
+  'id' | 'display_order' | 'created_at' | 'nomination_fee'
 >;
 
 type ReservationStaffRow = Pick<
@@ -288,7 +302,7 @@ export class PublicReservationService {
   }
 
   /**
-   * Verify that the menu exists, is active, belongs to the clinic.
+   * Verify that the menu exists, is active, belongs to the clinic, and has a configured price.
    * @throws MenuNotFoundError
    */
   async verifyMenu(menuId: string): Promise<MenuInfo> {
@@ -306,17 +320,30 @@ export class PublicReservationService {
       throw new MenuNotFoundError();
     }
 
-    return menu as MenuInfo;
+    if (
+      typeof menu.price !== 'number' ||
+      !Number.isFinite(menu.price) ||
+      menu.price < 0
+    ) {
+      throw new MenuNotFoundError('Menu price is not configured');
+    }
+
+    return {
+      id: menu.id,
+      name: menu.name,
+      duration_minutes: menu.duration_minutes,
+      price: menu.price,
+    };
   }
 
   /**
-   * Verify that the resource exists and belongs to the clinic.
+   * Verify that the resource exists, belongs to the clinic, and return its nomination fee.
    * @throws ResourceNotFoundError
    */
-  async verifyResource(resourceId: string): Promise<void> {
+  async verifyResource(resourceId: string): Promise<VerifiedResourceInfo> {
     const { data, error } = await this.client
       .from('resources')
-      .select('id')
+      .select('id, nomination_fee')
       .eq('id', resourceId)
       .eq('clinic_id', this.clinicId)
       .eq('type', 'staff')
@@ -328,6 +355,11 @@ export class PublicReservationService {
     if (error || !data) {
       throw new ResourceNotFoundError();
     }
+
+    return {
+      id: data.id,
+      nominationFee: resolveVerifiedNominationFee(data.nomination_fee),
+    };
   }
 
   /**
@@ -341,7 +373,7 @@ export class PublicReservationService {
   ): Promise<AutoAssignedStaff> {
     const { data: resources, error } = await this.client
       .from('resources')
-      .select('id, display_order, created_at')
+      .select('id, display_order, created_at, nomination_fee')
       .eq('clinic_id', this.clinicId)
       .eq('type', 'staff')
       .eq('is_active', true)
@@ -391,7 +423,11 @@ export class PublicReservationService {
       return compareAssignmentCandidates(left, right);
     });
 
-    return { resourceId: availableCandidates[0].id };
+    const chosen = availableCandidates[0];
+    return {
+      resourceId: chosen.id,
+      nominationFee: resolveVerifiedNominationFee(chosen.nomination_fee),
+    };
   }
 
   /**
@@ -584,12 +620,18 @@ export class PublicReservationService {
   }
 
   /**
-   * Create the reservation record.
+   * Create the reservation record with server-verified pricing snapshot.
    * @throws ReservationCreateError
    */
   async createReservation(
     params: CreateReservationParams
   ): Promise<ReservationResult> {
+    const pricing = buildPublicReservationPricingSnapshot({
+      menuPrice: params.menuPrice,
+      staffNominationFee: params.staffNominationFee,
+      isStaffRequested: params.isStaffRequested ?? true,
+    });
+
     const insert: ReservationInsert = {
       clinic_id: this.clinicId,
       customer_id: params.customerId,
@@ -600,7 +642,9 @@ export class PublicReservationService {
       status: 'unconfirmed',
       notes: params.notes,
       channel: params.channel,
-      is_staff_requested: params.isStaffRequested ?? true,
+      is_staff_requested: pricing.isStaffRequested,
+      staff_nomination_fee: pricing.staffNominationFee,
+      price: pricing.price,
       intake_responses: toIntakeResponsesJson(params.intakeResponses ?? []),
       campaign_id: params.campaignId ?? null,
     };
@@ -619,7 +663,7 @@ export class PublicReservationService {
       throw new ReservationCreateError();
     }
 
-    return data as ReservationResult;
+    return data;
   }
 
   private async loadSameDayAssignmentCounts(
@@ -669,6 +713,47 @@ export class PublicReservationService {
       console.error('Customer rollback error:', error);
     }
   }
+}
+
+function resolveVerifiedNominationFee(value: unknown): number {
+  if (value === undefined || value === null) {
+    return 0;
+  }
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new ResourceNotFoundError('Invalid staff nomination fee');
+  }
+  return value;
+}
+
+export function buildPublicReservationPricingSnapshot(params: {
+  menuPrice: number;
+  staffNominationFee?: number;
+  isStaffRequested: boolean;
+}): PublicReservationPricingSnapshot {
+  if (
+    typeof params.menuPrice !== 'number' ||
+    !Number.isFinite(params.menuPrice) ||
+    params.menuPrice < 0
+  ) {
+    throw new ReservationCreateError('Menu price is not configured');
+  }
+
+  const rawNominationFee = params.staffNominationFee ?? 0;
+  if (
+    typeof rawNominationFee !== 'number' ||
+    !Number.isFinite(rawNominationFee) ||
+    rawNominationFee < 0
+  ) {
+    throw new ReservationCreateError('Invalid staff nomination fee');
+  }
+
+  const staffNominationFee = params.isStaffRequested ? rawNominationFee : 0;
+
+  return {
+    isStaffRequested: params.isStaffRequested,
+    staffNominationFee,
+    price: params.menuPrice + staffNominationFee,
+  };
 }
 
 function compareAssignmentCandidates(

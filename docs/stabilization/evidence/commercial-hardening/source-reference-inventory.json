@@ -220,7 +220,7 @@
         },
         {
           "path": "src/lib/services/public-reservation-service.ts",
-          "line": 456,
+          "line": 492,
           "clientModule": false
         },
         {
@@ -507,12 +507,12 @@
         },
         {
           "path": "src/lib/services/public-reservation-service.ts",
-          "line": 233,
+          "line": 247,
           "clientModule": false
         },
         {
           "path": "src/lib/services/public-reservation-service.ts",
-          "line": 259,
+          "line": 273,
           "clientModule": false
         }
       ]
@@ -971,22 +971,22 @@
         },
         {
           "path": "src/lib/services/public-reservation-service.ts",
-          "line": 518,
+          "line": 554,
           "clientModule": false
         },
         {
           "path": "src/lib/services/public-reservation-service.ts",
-          "line": 536,
+          "line": 572,
           "clientModule": false
         },
         {
           "path": "src/lib/services/public-reservation-service.ts",
-          "line": 573,
+          "line": 609,
           "clientModule": false
         },
         {
           "path": "src/lib/services/public-reservation-service.ts",
-          "line": 663,
+          "line": 707,
           "clientModule": false
         },
         {
@@ -1613,7 +1613,7 @@
         },
         {
           "path": "src/lib/services/public-reservation-service.ts",
-          "line": 296,
+          "line": 310,
           "clientModule": false
         }
       ]
@@ -2168,12 +2168,12 @@
         },
         {
           "path": "src/lib/services/public-reservation-service.ts",
-          "line": 609,
+          "line": 653,
           "clientModule": false
         },
         {
           "path": "src/lib/services/public-reservation-service.ts",
-          "line": 638,
+          "line": 682,
           "clientModule": false
         },
         {
@@ -2359,7 +2359,7 @@
         },
         {
           "path": "src/app/api/public/resources/route.ts",
-          "line": 62,
+          "line": 63,
           "clientModule": false
         },
         {
@@ -2444,12 +2444,12 @@
         },
         {
           "path": "src/lib/services/public-reservation-service.ts",
-          "line": 318,
+          "line": 345,
           "clientModule": false
         },
         {
           "path": "src/lib/services/public-reservation-service.ts",
-          "line": 343,
+          "line": 375,
           "clientModule": false
         },
         {

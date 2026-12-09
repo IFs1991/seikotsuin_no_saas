@@ -16,7 +16,8 @@ import {
 import { resourcesQuerySchema } from '../schema';
 import { PUBLIC_BOOKING_CACHE_HEADERS } from '../cache';
 
-const PUBLIC_RESOURCE_COLUMNS = 'id, name, type, max_concurrent, display_order';
+const PUBLIC_RESOURCE_COLUMNS =
+  'id, name, type, max_concurrent, display_order, nomination_fee';
 
 export async function GET(request: NextRequest) {
   try {
