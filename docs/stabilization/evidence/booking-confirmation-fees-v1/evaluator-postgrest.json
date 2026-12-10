@@ -1,0 +1,18 @@
+{
+  "evaluatorSha256": "d2d124eae86a4dbac29d7d9b763acd7e029ae895ab3af13833aecb8b55135535",
+  "database": "network-isolated PostgreSQL 17 and PostgREST",
+  "policy": "pilot-undecided-v1",
+  "attribution": "none",
+  "parallelInitialCalls": 4,
+  "sequentialReplays": 1,
+  "sameEvaluationId": true,
+  "initialRequestMatchesEvent": true,
+  "confirmationEvents": 1,
+  "evaluations": 1,
+  "outcome": "excluded",
+  "evaluatedYen": 0,
+  "dryRun": true,
+  "contractLookups": 0,
+  "unchangedPaymentAndOutboxTables": 6,
+  "successfulRpcCalls": 4
+}

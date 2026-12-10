@@ -180,7 +180,9 @@ $snap$;
 `;
 }
 
-function reservation(suffix, customerSuffix, day, price, status = 'confirmed') {
+// An arrived visit is still uncounted and can exercise completion without
+// creating a durable first-confirmation event for this disposable fixture.
+function reservation(suffix, customerSuffix, day, price, status = 'arrived') {
   return `insert into public.reservations (id, clinic_id, customer_id, menu_id, staff_id, start_time, end_time, status, price)
 values ('${id(suffix)}', '${CLINIC}', '${id(customerSuffix)}', '${MENU}', '${RESOURCE}',
         '${day} 01:00:00+00', '${day} 02:00:00+00', '${status}', ${price});\n`;

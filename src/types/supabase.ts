@@ -630,6 +630,231 @@ export type Database = {
           },
         ];
       };
+      booking_confirmation_events: {
+        Row: {
+          clinic_id: string;
+          event_id: string;
+          first_confirmed_at: string;
+          reservation_id: string;
+        };
+        Insert: {
+          clinic_id: string;
+          event_id?: string;
+          first_confirmed_at?: string;
+          reservation_id: string;
+        };
+        Update: {
+          clinic_id?: string;
+          event_id?: string;
+          first_confirmed_at?: string;
+          reservation_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'booking_confirmation_events_reservation_id_clinic_id_fkey';
+            columns: ['reservation_id', 'clinic_id'];
+            isOneToOne: true;
+            referencedRelation: 'reservation_list_view';
+            referencedColumns: ['id', 'clinic_id'];
+          },
+          {
+            foreignKeyName: 'booking_confirmation_events_reservation_id_clinic_id_fkey';
+            columns: ['reservation_id', 'clinic_id'];
+            isOneToOne: true;
+            referencedRelation: 'reservations';
+            referencedColumns: ['id', 'clinic_id'];
+          },
+        ];
+      };
+      booking_contract_evidence: {
+        Row: {
+          authority: string;
+          authority_location: string;
+          clinic_id: string;
+          contract_status: string;
+          decision: string;
+          id: string;
+          observed_at: string;
+          revision: number;
+          rule_version: string;
+          valid_from: string;
+          valid_until: string;
+        };
+        Insert: {
+          authority: string;
+          authority_location: string;
+          clinic_id: string;
+          contract_status: string;
+          decision: string;
+          id: string;
+          observed_at: string;
+          revision: number;
+          rule_version: string;
+          valid_from: string;
+          valid_until: string;
+        };
+        Update: {
+          authority?: string;
+          authority_location?: string;
+          clinic_id?: string;
+          contract_status?: string;
+          decision?: string;
+          id?: string;
+          observed_at?: string;
+          revision?: number;
+          rule_version?: string;
+          valid_from?: string;
+          valid_until?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'booking_contract_evidence_clinic_id_fkey';
+            columns: ['clinic_id'];
+            isOneToOne: false;
+            referencedRelation: 'clinic_hierarchy';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'booking_contract_evidence_clinic_id_fkey';
+            columns: ['clinic_id'];
+            isOneToOne: false;
+            referencedRelation: 'clinics';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      booking_fee_evaluations: {
+        Row: {
+          base_yen: number;
+          basis_at: string | null;
+          clinic_id: string;
+          dry_run: boolean;
+          evaluated_at: string;
+          evaluated_yen: number | null;
+          first_confirmed_at: string;
+          id: string;
+          os_evidence_id: string | null;
+          outcome: string;
+          policy_version: string;
+          reason: string;
+          request_id: string;
+          reservation_id: string;
+          review_reason: string | null;
+          supersedes_id: string | null;
+          works_evidence_id: string | null;
+        };
+        Insert: {
+          base_yen: number;
+          basis_at?: string | null;
+          clinic_id: string;
+          dry_run?: boolean;
+          evaluated_at?: string;
+          evaluated_yen?: number | null;
+          first_confirmed_at: string;
+          id?: string;
+          os_evidence_id?: string | null;
+          outcome: string;
+          policy_version: string;
+          reason: string;
+          request_id: string;
+          reservation_id: string;
+          review_reason?: string | null;
+          supersedes_id?: string | null;
+          works_evidence_id?: string | null;
+        };
+        Update: {
+          base_yen?: number;
+          basis_at?: string | null;
+          clinic_id?: string;
+          dry_run?: boolean;
+          evaluated_at?: string;
+          evaluated_yen?: number | null;
+          first_confirmed_at?: string;
+          id?: string;
+          os_evidence_id?: string | null;
+          outcome?: string;
+          policy_version?: string;
+          reason?: string;
+          request_id?: string;
+          reservation_id?: string;
+          review_reason?: string | null;
+          supersedes_id?: string | null;
+          works_evidence_id?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'booking_fee_evaluations_os_evidence_id_clinic_id_fkey';
+            columns: ['os_evidence_id', 'clinic_id'];
+            isOneToOne: false;
+            referencedRelation: 'booking_contract_evidence';
+            referencedColumns: ['id', 'clinic_id'];
+          },
+          {
+            foreignKeyName: 'booking_fee_evaluations_policy_version_fkey';
+            columns: ['policy_version'];
+            isOneToOne: false;
+            referencedRelation: 'booking_fee_policies';
+            referencedColumns: ['version'];
+          },
+          {
+            foreignKeyName: 'booking_fee_evaluations_reservation_id_clinic_id_fkey';
+            columns: ['reservation_id', 'clinic_id'];
+            isOneToOne: false;
+            referencedRelation: 'booking_confirmation_events';
+            referencedColumns: ['reservation_id', 'clinic_id'];
+          },
+          {
+            foreignKeyName: 'booking_fee_evaluations_supersedes_id_reservation_id_clini_fkey';
+            columns: ['supersedes_id', 'reservation_id', 'clinic_id'];
+            isOneToOne: false;
+            referencedRelation: 'booking_fee_evaluations';
+            referencedColumns: ['id', 'reservation_id', 'clinic_id'];
+          },
+          {
+            foreignKeyName: 'booking_fee_evaluations_works_evidence_id_clinic_id_fkey';
+            columns: ['works_evidence_id', 'clinic_id'];
+            isOneToOne: false;
+            referencedRelation: 'booking_contract_evidence';
+            referencedColumns: ['id', 'clinic_id'];
+          },
+        ];
+      };
+      booking_fee_policies: {
+        Row: {
+          base_yen: number;
+          basis: string;
+          cancellation_rule: string;
+          contract_rule: string;
+          customer_rule: string;
+          dry_run: boolean;
+          no_show_rule: string;
+          tax_rule: string;
+          version: string;
+        };
+        Insert: {
+          base_yen?: number;
+          basis: string;
+          cancellation_rule: string;
+          contract_rule: string;
+          customer_rule: string;
+          dry_run?: boolean;
+          no_show_rule: string;
+          tax_rule: string;
+          version: string;
+        };
+        Update: {
+          base_yen?: number;
+          basis?: string;
+          cancellation_rule?: string;
+          contract_rule?: string;
+          customer_rule?: string;
+          dry_run?: boolean;
+          no_show_rule?: string;
+          tax_rule?: string;
+          version?: string;
+        };
+        Relationships: [];
+      };
       calendar_feed_tokens: {
         Row: {
           clinic_id: string | null;
@@ -8090,6 +8315,19 @@ export type Database = {
           enqueued_count: number;
           sent_at: string;
         }[];
+      };
+      evaluate_booking_fee_v1: {
+        Args: {
+          p_clinic: string;
+          p_os?: string;
+          p_policy: string;
+          p_reason?: string;
+          p_request: string;
+          p_reservation: string;
+          p_supersedes?: string;
+          p_works?: string;
+        };
+        Returns: string;
       };
       expire_line_setup_sessions: {
         Args: { p_clinic_id?: string };

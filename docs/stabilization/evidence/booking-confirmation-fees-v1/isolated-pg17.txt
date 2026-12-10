@@ -1,0 +1,67 @@
+Issue #202 | isolated PostgreSQL 17 and PostgREST | 2026-12-10 JST
+Source 294116b9, based on main at 48286ad5. Only synthetic records were used.
+Reproduce the database and HTTP tests with PowerShell 7, Docker Desktop and the images pinned in the script.
+pwsh -NoProfile -File scripts/reservations/verify-public-booking-atomic.ps1
+
+RED on the original #202 migration (4db7ba9f), before the review fixes
+not ok 33 - tentative cannot be a fee candidate
+not ok 34 - trial cannot be a fee candidate
+not ok 35 - listing consent cannot stand in for priority consent
+not ok 36 - initial evaluation must use its own confirmation event ID
+not ok 37 - correction cannot consume another reservation confirmation event ID
+# Looks like you failed 5 tests of 41
+
+RED on the integrated FK index check before 294116b9
+commercial_pr11_performance_rls_test case 3 found two new unindexed references.
+booking_fee_evaluations(reservation_id, clinic_id)
+booking_fee_evaluations(supersedes_id, reservation_id, clinic_id)
+
+Final run
+CATALOG BEFORE #202
+{"fee_rpc": null, "fee_tables": null, "fee_trigger": 0}
+CATALOG AFTER #202
+{"fee_rpc": {"anon": false, "name": "evaluate_booking_fee_v1(uuid,uuid,uuid,text,uuid,uuid,uuid,text)", "service_role": true, "authenticated": false}, "fee_tables": [{"rls": true, "name": "booking_confirmation_events", "indexes": ["booking_confirmation_events_event_id_key", "booking_confirmation_events_pkey", "booking_confirmation_events_reservation_id_clinic_id_key", "booking_confirmations_by_clinic"], "write_service": false, "select_service": true}, {"rls": true, "name": "booking_contract_evidence", "indexes": ["booking_contract_evidence_clinic_id_authority_authority_loc_key", "booking_contract_evidence_id_clinic_id_key", "booking_contract_evidence_pkey"], "write_service": false, "select_service": true}, {"rls": true, "name": "booking_fee_evaluations", "indexes": ["booking_fee_evaluation_correction_idx", "booking_fee_evaluation_history", "booking_fee_evaluations_clinic_id_request_id_key", "booking_fee_evaluations_id_reservation_id_clinic_id_key", "booking_fee_evaluations_os_evidence_idx", "booking_fee_evaluations_pkey", "booking_fee_evaluations_policy_idx", "booking_fee_evaluations_supersedes_id_key", "booking_fee_evaluations_works_evidence_idx", "booking_fee_initial_once"], "write_service": false, "select_service": true}, {"rls": true, "name": "booking_fee_policies", "indexes": ["booking_fee_policies_pkey"], "write_service": false, "select_service": true}], "fee_trigger": 1}
+PASS #202 pre-migration reservation confirmed after migration without enrollment or fee event
+PASS migrations 74 and local seed
+PASS 20260222000100_staff_invites_rls_mfa_test 12
+PASS 20260602000100_shift_request_workflow_test 21
+PASS 20260625000100_staff_profiles_memberships_test 12
+PASS 20260626000100_calendar_feed_tokens_test 8
+PASS 20260811155532_crm_line_growth_foundation_test 34
+PASS 20260812160826_function_runtime_contract_remediation_test 49
+PASS 20260813012718_line_integration_security_foundation_test 141
+PASS 20260814003500_line_self_serve_setup_contract_test 68
+PASS 20260814010908_line_chat_runtime_contract_test 94
+PASS 20260906003219_post_core100_notification_durability_test 31
+PASS booking_confirmation_fees_v1_test 47
+PASS commercial_atomic_staff_invite_test 38
+PASS commercial_auth_authority_rollback_guard_negative_test 1
+PASS commercial_auth_authority_test 65
+PASS commercial_core_tenant_fks_test 40
+PASS commercial_function_execution_test 20
+PASS commercial_legacy_quarantine_test 27
+PASS commercial_pr11_performance_rls_test 52
+PASS commercial_privileges_test 40
+PASS commercial_report_operational_tenant_fks_test 81
+PASS commercial_rls_tenant_isolation_test 20
+PASS os_customer_stat_authority_test 83
+PASS os_daily_report_aggregate_authority_test 85
+PASS public_booking_atomic_behavior_test 41
+PASS public_booking_atomic_v1_test 12
+PASS public_reservation_price_snapshot_test 32
+PASS reservation_optimistic_concurrency_test 8
+PASS yoi_booking_access_v1_test 33
+PASS 28 pgTAP suites, 1195 assertions
+PASS PG17/PostgREST role denial, parallel replay, occupied slot, auto assignment, buffer, blocks, shift and atomic counts
+PASS #201 rollback: four Yoi RPC grants revoked/restored, OS replay and nine table snapshots preserved
+PASS PostgREST concurrent handoff, separate browser, consent labels and suspension
+PASS #200 rollback: two writer permissions revoked/restored, authorized replay and five table snapshots preserved
+PASS PostgREST initial confirmation, authorization and concurrent dry-run evaluation
+PASS #202 rollback: evaluator grant revoked/restored, 14 table snapshots preserved; #201 priority booking confirmed during outage, one event and one held evaluation after replay
+PASS #202 recovery: clinic (confirmed events, pending evaluations) moved (1,0) -> (2,1) -> (2,0)
+PASS #202 dry-run: Stripe events, subscriptions, billing audit, email/LINE outboxes and reservation notifications unchanged across evaluation and retry
+
+Supabase CLI 2.109.0 | public schema from the same isolated PostgreSQL instance
+CI counterpart on local Supabase: npm run commercial:verify:types:local
+Normalized public schema type SHA256 5b1e3090665f2cf113bed9f0b62f2f162b57e12ad0e2d820c7fb2212c45693b6
+PASS public types, normalized PostgREST metadata

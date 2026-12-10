@@ -260,6 +260,7 @@ async function restoreGrants(signatures) {
   );
   await checkGrants(signatures, 't');
 }
+let priorityReservation;
 if (process.argv.includes('--yoi')) {
   const owner = randomUUID(),
     consent = randomUUID(),
@@ -355,6 +356,32 @@ if (process.argv.includes('--yoi')) {
       'PASS #201 rollback: four Yoi RPC grants revoked/restored, OS replay and nine table snapshots preserved'
     );
   }
+  if (process.argv.includes('--fees')) {
+    const agreement = randomUUID();
+    const proposal = randomUUID();
+    await sql(`insert into public.yoi_salon_listing_consents(id,clinic_id,owner_id,purpose,terms_version,evidence_id,granted_at)
+      values ('${agreement}','${clinic}','${owner}','priority','1',gen_random_uuid(),now())`);
+    const priority = await post('create_yoi_booking_v1', {
+      ...args(360, 'priority-browser', second),
+      p_claims: {
+        ...handoff,
+        jti: randomUUID(),
+        st: at(360),
+        source: 'priority',
+        agreement_id: agreement,
+        proposal_id: proposal,
+        proposal_version: 'fixture-v1',
+      },
+    });
+    assert.equal(priority.status, 200, JSON.stringify(priority));
+    priorityReservation = priority.data.reservation_id;
+    assert.equal(
+      await sql(`select count(*) from public.reservation_acquisition_attributions
+      where reservation_id='${priorityReservation}' and clinic_id='${clinic}' and source='priority'
+      and proposal_id='${proposal}' and priority_consent_id='${agreement}'`),
+      '1'
+    );
+  }
   await sql(
     `update public.yoi_salon_listings set published=false where clinic_id='${clinic}'`
   );
@@ -390,4 +417,142 @@ if (process.argv.includes('--recovery')) {
   console.log(
     'PASS #200 rollback: two writer permissions revoked/restored, authorized replay and five table snapshots preserved'
   );
+}
+
+if (process.argv.includes('--fees')) {
+  assert.equal(
+    await sql(
+      `select count(*) from public.booking_confirmation_events where clinic_id='${clinic}'`
+    ),
+    '0'
+  );
+  await sql(
+    `update public.reservations set status='confirmed' where clinic_id='${clinic}' and id='${retained}'`
+  );
+  const eventId = await sql(
+    `select event_id from public.booking_confirmation_events where clinic_id='${clinic}' and reservation_id='${retained}'`
+  );
+  const evaluation = {
+    p_clinic: clinic,
+    p_reservation: retained,
+    p_request: eventId,
+    p_policy: 'pilot-undecided-v1',
+  };
+  const effects = () =>
+    sql(`select
+    (select count(*) from public.stripe_webhook_events),
+    (select count(*) from public.subscriptions),
+    (select count(*) from public.billing_audit_logs),
+    (select count(*) from public.email_outbox),
+    (select count(*) from public.line_message_outbox),
+    (select count(*) from public.reservation_notifications)`);
+  const beforeEvaluation = await effects();
+  for (const role of ['anon', 'authenticated'])
+    assert.ok(
+      [401, 403, 404].includes(
+        (await post('evaluate_booking_fee_v1', evaluation, role)).status
+      )
+    );
+  const requests = await Promise.all(
+    Array.from({ length: 8 }, () => post('evaluate_booking_fee_v1', evaluation))
+  );
+  assert.ok(
+    requests.every(r => r.status === 200),
+    JSON.stringify(requests)
+  );
+  assert.equal(new Set(requests.map(r => r.data)).size, 1);
+  assert.equal(
+    await sql(
+      `select count(*) from public.booking_fee_evaluations where clinic_id='${clinic}' and dry_run and outcome='excluded'`
+    ),
+    '1'
+  );
+  console.log(
+    'PASS PostgREST initial confirmation, authorization and concurrent dry-run evaluation'
+  );
+  assert.equal(await effects(), beforeEvaluation);
+  if (priorityReservation && process.argv.includes('--recovery')) {
+    const backlog = () =>
+      sql(`select count(*), count(*) filter (where initial.id is null)
+      from public.booking_confirmation_events e left join public.booking_fee_evaluations initial
+      on initial.clinic_id=e.clinic_id and initial.reservation_id=e.reservation_id and initial.supersedes_id is null
+      where e.clinic_id='${clinic}'`);
+    assert.equal(await backlog(), '1|0');
+    const evaluator = [
+      'public.evaluate_booking_fee_v1(uuid,uuid,uuid,text,uuid,uuid,uuid,text)',
+    ];
+    const tables = [
+      ...protectedTables,
+      'yoi_salon_listings',
+      'yoi_salon_listing_menus',
+      'yoi_salon_listing_consents',
+      'reservation_acquisition_attributions',
+      'booking_confirmation_events',
+      'booking_contract_evidence',
+      'booking_fee_evaluations',
+    ];
+    await sql(`insert into public.booking_contract_evidence
+      (id,clinic_id,authority,authority_location,revision,decision,contract_status,rule_version,valid_from,valid_until,observed_at)
+      values (gen_random_uuid(),'${clinic}','works','synthetic-location',1,'unknown','active','fixture-v1',now(),now()+interval '1 day',now())`);
+    const retainedFeeData = () =>
+      Promise.all([
+        snapshot(tables),
+        sql(
+          `select jsonb_agg(to_jsonb(p) order by p.version) from public.booking_fee_policies p`
+        ),
+        sql(
+          `select jsonb_agg(to_jsonb(c) order by c.reservation_id) from app_private.booking_confirmation_cohort_v1 c where c.clinic_id='${clinic}'`
+        ),
+      ]);
+    const beforeRollback = await retainedFeeData();
+    await rollback('20261207101425_booking_confirmation_fees_v1');
+    await checkGrants(evaluator, 'f');
+    assert.deepEqual(await retainedFeeData(), beforeRollback);
+    await sql(
+      `update public.reservations set status='confirmed' where clinic_id='${clinic}' and id='${priorityReservation}'`
+    );
+    const firstEvent =
+      await sql(`select event_id from public.booking_confirmation_events
+       where clinic_id='${clinic}' and reservation_id='${priorityReservation}'`);
+    const priorityEvaluation = {
+      ...evaluation,
+      p_reservation: priorityReservation,
+      p_request: firstEvent,
+    };
+    const preserved = await retainedFeeData();
+    const beforeRetry = await effects();
+    assert.ok(
+      [401, 403, 404].includes(
+        (await post('evaluate_booking_fee_v1', priorityEvaluation)).status
+      )
+    );
+    assert.equal(await backlog(), '2|1');
+    await restoreGrants(evaluator);
+    assert.deepEqual(await retainedFeeData(), preserved);
+    const retried = await post('evaluate_booking_fee_v1', priorityEvaluation);
+    const replay = await post('evaluate_booking_fee_v1', priorityEvaluation);
+    assert.equal(retried.status, 200);
+    assert.equal(replay.status, 200);
+    assert.equal(replay.data, retried.data);
+    assert.equal(
+      await sql(`select count(*) from public.booking_fee_evaluations f
+      join public.booking_confirmation_events e using (reservation_id,clinic_id)
+      join public.reservation_acquisition_attributions a using (reservation_id,clinic_id)
+      where f.reservation_id='${priorityReservation}' and f.clinic_id='${clinic}'
+        and f.request_id=e.event_id and a.source='priority'
+        and f.outcome='hold' and f.reason='policy_undecided' and f.evaluated_yen is null and f.dry_run`),
+      '1'
+    );
+    assert.equal(await effects(), beforeRetry);
+    assert.equal(await backlog(), '2|0');
+    console.log(
+      'PASS #202 rollback: evaluator grant revoked/restored, 14 table snapshots preserved; #201 priority booking confirmed during outage, one event and one held evaluation after replay'
+    );
+    console.log(
+      'PASS #202 recovery: clinic (confirmed events, pending evaluations) moved (1,0) -> (2,1) -> (2,0)'
+    );
+    console.log(
+      'PASS #202 dry-run: Stripe events, subscriptions, billing audit, email/LINE outboxes and reservation notifications unchanged across evaluation and retry'
+    );
+  }
 }
