@@ -1,0 +1,63 @@
+{
+  "started_at": "2026-12-01T12:16:31.528918+00:00",
+  "completed_at": "2026-12-01T12:17:07.822164+00:00",
+  "postgres_image": "public.ecr.aws/supabase/postgres:17.6.1.054",
+  "server_version": "17.6",
+  "verified_from_literal_runbook_sql_blocks": true,
+  "canonical_migration_blob": "5e348a5aa0dd6dc7acd71704c61db02338a44465",
+  "canonical_migration_sha256": "3619f15229ec20f882b460e6d14193b77a791d57e247e4278acb07c0b498ef2a",
+  "canonical_8_statements_sha256": "52aba1a77c903a6d76a1753aec3a1ac18a759c24a71f3b86c3e40db29160e7a2",
+  "canonical_statement_count": 8,
+  "handoff_function_md5": "849fdb0d8b56f711e300e9815aa1e69a",
+  "mail_updated_at_function_md5_before": "e4364ef9759954f6399384fd79c344e4",
+  "mail_updated_at_function_md5_after": "b1bd354522806ff80918b5f0752ffa5c",
+  "version_digest_69": "276f4324b7ea095b7621aa9c7c2cd17447cc8879dc5041418b5f91b5b7f067f0",
+  "version_digest_70": "34745455b7654a210ea26b69ddcb62b2ef6db4a19fb96d2cd81e719667ff11de",
+  "red_unapplied_db": {
+    "reselected_status": "claimed",
+    "app_fail_closed_triggered": true,
+    "outbox_rows_created": 0,
+    "claimed_rows_with_phi_intent": 5
+  },
+  "stop_conditions": {
+    "S0_already_applied_match_blocked": true,
+    "S1a_partial_index_drift_blocked": true,
+    "S1b_manual_mail_fn_full_drift_blocked": true,
+    "S1c_manual_mail_fn_partial_drift_blocked": true,
+    "S1d_post_apply_disabled_trigger_drift_blocked": true,
+    "S2_unexpected_migration_set_digest_blocked": true,
+    "S3a_legacy_claimed_intent_blocked": true,
+    "S3b_legacy_failed_intent_blocked": true,
+    "S4_nowait_lock_contention_blocked": true,
+    "S4_nowait_wall_ms": 153.9
+  },
+  "post_apply_cron_and_suppression": {
+    "res41_received": {
+      "status": "claimed",
+      "has_intent": true
+    },
+    "res42_future_claimed": {
+      "status": "enqueued",
+      "has_intent": false
+    },
+    "res43_past_claimed": {
+      "status": "claimed",
+      "has_intent": true
+    },
+    "res44_failed_trap": {
+      "status": "enqueued",
+      "has_intent": false
+    },
+    "res45_skipped_safe": {
+      "status": "skipped",
+      "has_intent": false
+    },
+    "outbox_dedupe_keys": ["__os186_rem_42__", "__os186_rem_44__"]
+  },
+  "remaining_phi_intents_after_safe_skipped_cleanup": 0,
+  "pgtap": {
+    "passed": 31,
+    "failed": 0
+  },
+  "canonical_rollback_guard_blocked": true
+}
