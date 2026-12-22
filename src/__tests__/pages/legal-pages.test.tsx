@@ -152,7 +152,6 @@ describe('Legal pages', () => {
       '認証情報',
       'OpenAI',
       'Supabase',
-      'Trigger.dev',
       'PHI',
       '24時間',
       '7日',
@@ -168,6 +167,14 @@ describe('Legal pages', () => {
     ]) {
       expect(container).toHaveTextContent(text);
     }
+    const works = container.querySelector('#works');
+    expect(works).toHaveTextContent('Supabaseで利用者の認証');
+    expect(works).toHaveTextContent('Vercelで管理画面の提供');
+    expect(works).toHaveTextContent('ChatGPT等からの依頼の受付');
+    expect(works).toHaveTextContent('業務の実行と定期処理');
+    expect(works).toHaveTextContent('承認待ちの通知を有効にした場合');
+    expect(works).toHaveTextContent('組織・店舗・承認・操作の識別情報');
+    expect(works).not.toHaveTextContent(/Railway|Trigger\.dev/i);
     unmount();
     const { default: TermsPage } = await import('@/app/(public)/terms/page');
     const terms = render(<TermsPage />);

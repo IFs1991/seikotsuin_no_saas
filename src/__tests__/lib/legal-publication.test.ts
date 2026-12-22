@@ -162,13 +162,17 @@ describe('文書公開承認はfail-closed（Issue #167）', () => {
         ).approved
       ).toBe(false);
   });
-  it.each<LegalDocumentId>(['privacy', 'terms', 'legal'])(
-    '%s: 採用済み暫定版の実台帳・hash・日付が揃っている',
-    document => {
+  it.each([
+    ['privacy', 'works-vercel-20261223', '2026-12-23'],
+    ['terms', 'interim-20261106', '2026-11-06'],
+    ['legal', 'interim-20261106', '2026-11-06'],
+  ] as const)(
+    '%s: 掲載版の実台帳・hash・日付が揃っている',
+    (document, version, date) => {
       expect(checkPublication(document)).toEqual({
         approved: true,
-        revisedOn: '2026-11-06',
-        effectiveOn: '2026-11-06',
+        revisedOn: date,
+        effectiveOn: date,
       });
       expect(
         getLegalPublication(document, approvedDocuments, approvedItems)
@@ -177,10 +181,8 @@ describe('文書公開承認はfail-closed（Issue #167）', () => {
         revisedOn: '2026-10-31',
         effectiveOn: '2026-11-01',
       });
-      expect(legalDocumentApprovals[document].approvedOn).toBe('2026-11-06');
-      expect(legalDocumentApprovals[document].contentVersion).toBe(
-        'interim-20261106'
-      );
+      expect(legalDocumentApprovals[document].approvedOn).toBe(date);
+      expect(legalDocumentApprovals[document].contentVersion).toBe(version);
     }
   );
   const invalid: Partial<LegalDocumentApproval>[] = [
