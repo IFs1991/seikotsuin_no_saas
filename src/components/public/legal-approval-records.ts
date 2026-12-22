@@ -19,25 +19,25 @@ export interface LegalDocumentApproval {
   unresolvedDecisions: readonly string[];
 }
 
-// 2026-11-06 JSTの本人指示で暫定原稿の採用と本番掲載を承認。
+// 2026-11-06 JSTに共通3文書の暫定版を採用。2026-12-23 JSTの掲載指示はprivacyのWorks欄に限定。
 // hashはレビューした原稿の固定値。原稿変更時に自動追従させない。
 export const legalDocumentApprovals: Readonly<
   Record<LegalDocumentId, LegalDocumentApproval>
 > = {
   privacy: {
     status: 'approved_for_publication',
-    contentVersion: 'interim-20261106',
-    reviewedVersion: 'interim-20261106',
+    contentVersion: 'works-vercel-20261223',
+    reviewedVersion: 'works-vercel-20261223',
     reviewedContentHash:
-      '6c90560cbf39413ad236c8cf993ca236185aaacb7dc1f0e6f37720a3a705576b',
+      '317949e0a50e7315421d58dc89ab8645dd3fe2144da6f1daf9bb9197742b7d4a',
     approvedContentHash:
-      '6c90560cbf39413ad236c8cf993ca236185aaacb7dc1f0e6f37720a3a705576b',
-    reviewedRevisedOn: '2026-11-06',
-    reviewedEffectiveOn: '2026-11-06',
-    approvedOn: '2026-11-06',
-    revisedOn: '2026-11-06',
-    effectiveOn: '2026-11-06',
-    evidence: 'docs/legal/interim-publication-approval-20261106.md',
+      '317949e0a50e7315421d58dc89ab8645dd3fe2144da6f1daf9bb9197742b7d4a',
+    reviewedRevisedOn: '2026-12-23',
+    reviewedEffectiveOn: '2026-12-23',
+    approvedOn: '2026-12-23',
+    revisedOn: '2026-12-23',
+    effectiveOn: '2026-12-23',
+    evidence: 'docs/legal/works-privacy-update-20261223.md',
     unresolvedDecisions: [],
   },
   terms: {
