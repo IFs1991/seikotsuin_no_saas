@@ -9,9 +9,7 @@ const JST_TIMEZONE = 'Asia/Tokyo' as const;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DASHBOARD_LOG_SCOPE = 'dashboard.readModel';
 const NO_ROWS_ERROR_CODE = 'PGRST116';
-const DAILY_REVENUE_SELECT =
-  'total_revenue, insurance_revenue, private_revenue';
-const DAILY_REPORT_PATIENT_SELECT = 'total_patients';
+const DAILY_REPORT_PATIENT_SELECT = 'report_date, total_patients';
 const REVENUE_CHART_SELECT =
   'revenue_date, total_revenue, insurance_revenue, private_revenue';
 const AI_COMMENT_SELECT =
@@ -43,17 +41,9 @@ type DashboardQueryResponse = {
 };
 
 export type DashboardReadModelClient = {
-  dailyRevenue(params: {
-    clinicId: string;
-    today: string;
-  }): PromiseLike<DashboardQueryResponse>;
-  previousRevenue(params: {
-    clinicId: string;
-    yesterday: string;
-  }): PromiseLike<DashboardQueryResponse>;
   dailyReportPatients(params: {
     clinicId: string;
-    reportDate: string;
+    reportDates: readonly [string, string];
   }): PromiseLike<DashboardQueryResponse>;
   aiComment(params: {
     clinicId: string;
@@ -66,16 +56,6 @@ export type DashboardReadModelClient = {
   heatmap(params: { clinicId: string }): PromiseLike<DashboardQueryResponse>;
 };
 
-type DailyRevenueSummaryRow = Pick<
-  Database['public']['Views']['daily_revenue_summary']['Row'],
-  'total_revenue' | 'insurance_revenue' | 'private_revenue'
->;
-
-type DailyRevenuePreviousRow = Pick<
-  Database['public']['Views']['daily_revenue_summary']['Row'],
-  'total_revenue'
->;
-
 type RevenueChartRow = Pick<
   Database['public']['Views']['daily_revenue_summary']['Row'],
   'revenue_date' | 'total_revenue' | 'insurance_revenue' | 'private_revenue'
@@ -83,7 +63,7 @@ type RevenueChartRow = Pick<
 
 type DailyReportPatientCountRow = Pick<
   Database['public']['Tables']['daily_reports']['Row'],
-  'total_patients'
+  'report_date' | 'total_patients'
 >;
 
 type AiCommentRow = Pick<
@@ -113,31 +93,12 @@ export function createDashboardSupabaseReadModelClient(
   legacyAnalyticsSupabase: SupabaseServerClient = supabase
 ): DashboardReadModelClient {
   return {
-    dailyRevenue: async params => {
-      const { data, error } = await supabase
-        .from('daily_revenue_summary')
-        .select(DAILY_REVENUE_SELECT)
-        .eq('clinic_id', params.clinicId)
-        .eq('revenue_date', params.today)
-        .maybeSingle();
-      return { data, error };
-    },
-    previousRevenue: async params => {
-      const { data, error } = await supabase
-        .from('daily_revenue_summary')
-        .select('total_revenue')
-        .eq('clinic_id', params.clinicId)
-        .eq('revenue_date', params.yesterday)
-        .maybeSingle();
-      return { data, error };
-    },
     dailyReportPatients: async params => {
       const { data, error } = await supabase
         .from('daily_reports')
         .select(DAILY_REPORT_PATIENT_SELECT)
         .eq('clinic_id', params.clinicId)
-        .eq('report_date', params.reportDate)
-        .maybeSingle();
+        .in('report_date', params.reportDates);
       return { data, error };
     },
     aiComment: async params => {
@@ -197,18 +158,6 @@ function getDashboardDateKeys(now: Date): DashboardDateKeys {
 
 function isNoRowsError(error: DashboardSupabaseError | null): boolean {
   return error?.code === NO_ROWS_ERROR_CODE;
-}
-
-async function resolveOptionalSingle(
-  responsePromise: PromiseLike<DashboardQueryResponse>
-): Promise<unknown | null> {
-  const { data, error } = await responsePromise;
-
-  if (error && !isNoRowsError(error)) {
-    throw error;
-  }
-
-  return data ?? null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -283,40 +232,15 @@ function mapRevenueChartData(
   }));
 }
 
-function toDailyRevenueSummaryRow(
-  value: unknown
-): DailyRevenueSummaryRow | null {
-  if (!isRecord(value)) {
-    return null;
-  }
-
-  return {
-    total_revenue: readNumber(value.total_revenue),
-    insurance_revenue: readNumber(value.insurance_revenue),
-    private_revenue: readNumber(value.private_revenue),
-  };
-}
-
-function toDailyRevenuePreviousRow(
-  value: unknown
-): DailyRevenuePreviousRow | null {
-  if (!isRecord(value)) {
-    return null;
-  }
-
-  return {
-    total_revenue: readNumber(value.total_revenue),
-  };
-}
-
 function toDailyReportPatientCountRow(
   value: unknown
 ): DailyReportPatientCountRow | null {
-  if (!isRecord(value)) {
+  if (!isRecord(value) || typeof value.report_date !== 'string') {
     return null;
   }
 
   return {
+    report_date: value.report_date,
     total_patients: readNumber(value.total_patients),
   };
 }
@@ -441,46 +365,23 @@ function buildAlerts(params: {
   return alerts;
 }
 
-async function fetchTodayRevenue(params: {
+async function fetchDailyReportPatientCounts(params: {
   supabase: DashboardReadModelClient;
   clinicId: string;
-  today: string;
-}): Promise<DailyRevenueSummaryRow | null> {
-  const row = await resolveOptionalSingle(
-    params.supabase.dailyRevenue({
-      clinicId: params.clinicId,
-      today: params.today,
-    })
-  );
-  return toDailyRevenueSummaryRow(row);
-}
+  reportDates: readonly [string, string];
+}): Promise<DailyReportPatientCountRow[]> {
+  const { data, error } = await params.supabase.dailyReportPatients({
+    clinicId: params.clinicId,
+    reportDates: params.reportDates,
+  });
 
-async function fetchPreviousRevenue(params: {
-  supabase: DashboardReadModelClient;
-  clinicId: string;
-  yesterday: string;
-}): Promise<DailyRevenuePreviousRow | null> {
-  const row = await resolveOptionalSingle(
-    params.supabase.previousRevenue({
-      clinicId: params.clinicId,
-      yesterday: params.yesterday,
-    })
-  );
-  return toDailyRevenuePreviousRow(row);
-}
+  if (error) {
+    throw error;
+  }
 
-async function fetchDailyReportPatientCount(params: {
-  supabase: DashboardReadModelClient;
-  clinicId: string;
-  reportDate: string;
-}): Promise<DailyReportPatientCountRow | null> {
-  const row = await resolveOptionalSingle(
-    params.supabase.dailyReportPatients({
-      clinicId: params.clinicId,
-      reportDate: params.reportDate,
-    })
-  );
-  return toDailyReportPatientCountRow(row);
+  return isUnknownArray(data)
+    ? mapRows(data, toDailyReportPatientCountRow)
+    : [];
 }
 
 async function fetchAiComment(params: {
@@ -546,50 +447,42 @@ export async function fetchDashboardReadModel(
   params: FetchDashboardReadModelParams
 ): Promise<DashboardData> {
   const dateKeys = getDashboardDateKeys(params.now ?? new Date());
-  const [
-    dailyRevenue,
-    todayReport,
-    aiComment,
-    revenueChartRows,
-    heatmapData,
-    previousRevenue,
-    yesterdayReport,
-  ] = await Promise.all([
-    fetchTodayRevenue({
-      supabase: params.supabase,
-      clinicId: params.clinicId,
-      today: dateKeys.today,
-    }),
-    fetchDailyReportPatientCount({
-      supabase: params.supabase,
-      clinicId: params.clinicId,
-      reportDate: dateKeys.today,
-    }),
-    fetchAiComment({
-      supabase: params.supabase,
-      clinicId: params.clinicId,
-      today: dateKeys.today,
-    }),
-    fetchRevenueChartData({
-      supabase: params.supabase,
-      clinicId: params.clinicId,
-      sevenDaysAgo: dateKeys.sevenDaysAgo,
-    }),
-    fetchHeatmapData({
-      supabase: params.supabase,
-      clinicId: params.clinicId,
-    }),
-    fetchPreviousRevenue({
-      supabase: params.supabase,
-      clinicId: params.clinicId,
-      yesterday: dateKeys.yesterday,
-    }),
-    fetchDailyReportPatientCount({
-      supabase: params.supabase,
-      clinicId: params.clinicId,
-      reportDate: dateKeys.yesterday,
-    }),
-  ]);
+  const [reports, aiComment, revenueChartRows, heatmapData] = await Promise.all(
+    [
+      fetchDailyReportPatientCounts({
+        supabase: params.supabase,
+        clinicId: params.clinicId,
+        reportDates: [dateKeys.today, dateKeys.yesterday],
+      }),
+      fetchAiComment({
+        supabase: params.supabase,
+        clinicId: params.clinicId,
+        today: dateKeys.today,
+      }),
+      fetchRevenueChartData({
+        supabase: params.supabase,
+        clinicId: params.clinicId,
+        sevenDaysAgo: dateKeys.sevenDaysAgo,
+      }),
+      fetchHeatmapData({
+        supabase: params.supabase,
+        clinicId: params.clinicId,
+      }),
+    ]
+  );
+
+  // Each clinic has at most one row per JST date. The chart can contain gaps
+  // and future dates, so position alone cannot identify today or yesterday.
+  const dailyRevenue = revenueChartRows.find(
+    row => row.revenue_date === dateKeys.today
+  );
+  const previousRevenue = revenueChartRows.find(
+    row => row.revenue_date === dateKeys.yesterday
+  );
+  const todayReport = reports.find(row => row.report_date === dateKeys.today);
+  const yesterdayReport = reports.find(
+    row => row.report_date === dateKeys.yesterday
+  );
 
   const todayRevenue = toNumber(dailyRevenue?.total_revenue);
   const todayPatients = toNumber(todayReport?.total_patients);
@@ -611,8 +504,8 @@ export async function fetchDashboardReadModel(
       previousRevenue: previousRevenueAmount,
       todayPatients,
       previousPatients,
-      hasTodayPatientReport: todayReport !== null,
-      hasYesterdayPatientReport: yesterdayReport !== null,
+      hasTodayPatientReport: todayReport !== undefined,
+      hasYesterdayPatientReport: yesterdayReport !== undefined,
     }),
   };
 }

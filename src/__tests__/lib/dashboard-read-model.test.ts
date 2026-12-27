@@ -1,108 +1,53 @@
 import {
+  createDashboardSupabaseReadModelClient,
   fetchDashboardReadModel,
-  type DashboardReadModelClient,
 } from '@/lib/dashboard/read-model';
+import type { Database } from '@/types/supabase';
+
+const { createClient } = jest.requireActual<
+  typeof import('@supabase/supabase-js')
+>('@supabase/supabase-js');
 
 const clinicId = '123e4567-e89b-12d3-a456-426614174000';
 const now = new Date('2026-06-12T00:00:00.000Z');
 
-type QueryError = {
-  code?: string;
-  message?: string;
+type Fixtures = {
+  revenue?: {
+    revenue_date: string;
+    total_revenue: number;
+    insurance_revenue?: number;
+    private_revenue?: number;
+  }[];
+  reports?: { report_date: string; total_patients: number }[];
+  failedTable?: 'daily_reports' | 'daily_revenue_summary';
 };
 
-type QueryResult<Result = unknown> = {
-  data: Result | null;
-  error: QueryError | null;
-};
-
-type QueryCall = {
-  table: string;
-  method: string;
-  params?: unknown;
-  value?: unknown;
-};
-
-type MockDashboardClientConfig = {
-  dailyRevenueSummary: QueryResult[];
-  dailyReports: QueryResult[];
-  aiComments?: QueryResult[];
-  heatmap?: QueryResult;
-};
-
-function createMockDashboardClient(config: MockDashboardClientConfig): {
-  client: DashboardReadModelClient;
-  calls: QueryCall[];
-} {
-  const calls: QueryCall[] = [];
-  const queues = new Map<string, QueryResult[]>([
-    ['daily_revenue_summary', [...config.dailyRevenueSummary]],
-    ['daily_reports', [...config.dailyReports]],
-    ['ai_comments', [...(config.aiComments ?? [])]],
-  ]);
-
-  const client: DashboardReadModelClient = {
-    dailyRevenue(params) {
-      calls.push({
-        table: 'daily_revenue_summary',
-        method: 'dailyRevenue',
-        params,
-      });
-      const queue = queues.get('daily_revenue_summary') ?? [];
-      const result = queue.shift() ?? { data: null, error: null };
-      return Promise.resolve(result);
+function createMockDashboardClient({
+  revenue = [],
+  reports = [],
+  failedTable,
+}: Fixtures = {}) {
+  const requests: URL[] = [];
+  const db = createClient<Database>('https://db.example.invalid', 'test-key', {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: {
+      fetch: async input => {
+        const url = new URL(input instanceof Request ? input.url : input);
+        requests.push(url);
+        const table = url.pathname.split('/').at(-1);
+        if (failedTable && table === failedTable) {
+          return Response.json(
+            { code: '42501', message: 'denied' },
+            { status: 403 }
+          );
+        }
+        if (table === 'daily_reports') return Response.json(reports);
+        if (table === 'daily_revenue_summary') return Response.json(revenue);
+        return Response.json([]);
+      },
     },
-    previousRevenue(params) {
-      calls.push({
-        table: 'daily_revenue_summary',
-        method: 'previousRevenue',
-        params,
-      });
-      const queue = queues.get('daily_revenue_summary') ?? [];
-      const result = queue.shift() ?? { data: null, error: null };
-      return Promise.resolve(result);
-    },
-    dailyReportPatients(params) {
-      calls.push({
-        table: 'daily_reports',
-        method: 'dailyReportPatients',
-        params,
-      });
-      const queue = queues.get('daily_reports') ?? [];
-      const result = queue.shift() ?? { data: null, error: null };
-      return Promise.resolve(result);
-    },
-    aiComment(params) {
-      calls.push({
-        table: 'ai_comments',
-        method: 'aiComment',
-        params,
-      });
-      const queue = queues.get('ai_comments') ?? [];
-      const result = queue.shift() ?? { data: null, error: null };
-      return Promise.resolve(result);
-    },
-    revenueChartRows(params) {
-      calls.push({
-        table: 'daily_revenue_summary',
-        method: 'revenueChartRows',
-        params,
-      });
-      const queue = queues.get('daily_revenue_summary') ?? [];
-      const result = queue.shift() ?? { data: [], error: null };
-      return Promise.resolve(result);
-    },
-    heatmap(params) {
-      calls.push({
-        table: 'get_hourly_visit_pattern',
-        method: 'heatmap',
-        value: params,
-      });
-      return Promise.resolve(config.heatmap ?? { data: [], error: null });
-    },
-  };
-
-  return { client, calls };
+  });
+  return { client: createDashboardSupabaseReadModelClient(db), requests };
 }
 
 function hasPatientAlert(alerts: readonly string[]): boolean {
@@ -110,38 +55,50 @@ function hasPatientAlert(alerts: readonly string[]): boolean {
 }
 
 describe('dashboard read model', () => {
+  it.each([clinicId, '123e4567-e89b-12d3-a456-426614174001'])(
+    'sends four scoped requests at JST midnight for %s',
+    async scopedClinicId => {
+      const { client, requests } = createMockDashboardClient();
+      await fetchDashboardReadModel({
+        supabase: client,
+        clinicId: scopedClinicId,
+        now: new Date('2026-12-31T15:00:00Z'),
+      });
+
+      expect(requests).toHaveLength(4);
+      const reports = requests.find(url =>
+        url.pathname.endsWith('/daily_reports')
+      );
+      const chart = requests.find(url =>
+        url.pathname.endsWith('/daily_revenue_summary')
+      );
+      expect(reports?.searchParams.get('clinic_id')).toBe(
+        `eq.${scopedClinicId}`
+      );
+      expect(reports?.searchParams.get('report_date')).toBe(
+        'in.(2027-01-01,2026-12-31)'
+      );
+      expect(reports?.searchParams.get('select')).toBe(
+        'report_date,total_patients'
+      );
+      expect(chart?.searchParams.get('clinic_id')).toBe(`eq.${scopedClinicId}`);
+      expect(chart?.searchParams.get('revenue_date')).toBe('gte.2026-12-25');
+      expect(chart?.searchParams.get('order')).toBe('revenue_date.asc');
+    }
+  );
   it('uses daily_reports.total_patients for today patients without querying visits', async () => {
-    const { client, calls } = createMockDashboardClient({
-      dailyRevenueSummary: [
+    const { client, requests } = createMockDashboardClient({
+      revenue: [
         {
-          data: {
-            total_revenue: 120000,
-            insurance_revenue: 40000,
-            private_revenue: 80000,
-          },
-          error: null,
-        },
-        {
-          data: [
-            {
-              revenue_date: '2026-06-12',
-              total_revenue: 120000,
-              insurance_revenue: 40000,
-              private_revenue: 80000,
-            },
-          ],
-          error: null,
-        },
-        {
-          data: {
-            total_revenue: 100000,
-          },
-          error: null,
+          revenue_date: '2026-06-12',
+          total_revenue: 120000,
+          insurance_revenue: 40000,
+          private_revenue: 80000,
         },
       ],
-      dailyReports: [
-        { data: { total_patients: 18 }, error: null },
-        { data: { total_patients: 15 }, error: null },
+      reports: [
+        { report_date: '2026-06-11', total_patients: 15 },
+        { report_date: '2026-06-12', total_patients: 18 },
       ],
     });
 
@@ -165,78 +122,83 @@ describe('dashboard read model', () => {
         自費診療: 80000,
       },
     ]);
-    expect(calls.some(call => call.table === 'visits')).toBe(false);
-    expect(calls).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          table: 'daily_reports',
-          method: 'dailyReportPatients',
-          params: {
-            clinicId,
-            reportDate: '2026-06-12',
-          },
-        }),
-      ])
-    );
+    expect(requests.some(url => url.pathname.endsWith('/visits'))).toBe(false);
   });
 
   it('returns zero patients and no patient alert when today daily report is missing', async () => {
     const { client } = createMockDashboardClient({
-      dailyRevenueSummary: [
-        {
-          data: {
-            total_revenue: 100000,
-            insurance_revenue: 20000,
-            private_revenue: 80000,
-          },
-          error: null,
-        },
-        { data: [], error: null },
-        { data: null, error: null },
-      ],
-      dailyReports: [
-        { data: null, error: null },
-        { data: { total_patients: 20 }, error: null },
-      ],
+      reports: [{ report_date: '2026-06-11', total_patients: 20 }],
     });
-
     const result = await fetchDashboardReadModel({
       supabase: client,
       clinicId,
       now,
     });
-
     expect(result.dailyData.patients).toBe(0);
     expect(hasPatientAlert(result.alerts)).toBe(false);
   });
 
   it('does not emit a patient alert when yesterday daily report is missing', async () => {
     const { client } = createMockDashboardClient({
-      dailyRevenueSummary: [
-        {
-          data: {
-            total_revenue: 100000,
-            insurance_revenue: 20000,
-            private_revenue: 80000,
-          },
-          error: null,
-        },
-        { data: [], error: null },
-        { data: null, error: null },
-      ],
-      dailyReports: [
-        { data: { total_patients: 3 }, error: null },
-        { data: null, error: null },
-      ],
+      reports: [{ report_date: '2026-06-12', total_patients: 3 }],
     });
-
     const result = await fetchDashboardReadModel({
       supabase: client,
       clinicId,
       now,
     });
-
     expect(result.dailyData.patients).toBe(3);
     expect(hasPatientAlert(result.alerts)).toBe(false);
   });
+
+  it('compares exact dates and distinguishes zero patients from a missing report', async () => {
+    const { client } = createMockDashboardClient({
+      revenue: [
+        { revenue_date: '2026-06-11', total_revenue: 100 },
+        { revenue_date: '2026-06-12', total_revenue: 150 },
+        { revenue_date: '2026-06-14', total_revenue: 999 },
+      ],
+      reports: [
+        { report_date: '2026-06-12', total_patients: 0 },
+        { report_date: '2026-06-11', total_patients: 20 },
+      ],
+    });
+    const result = await fetchDashboardReadModel({
+      supabase: client,
+      clinicId,
+      now,
+    });
+    expect(result.dailyData.revenue).toBe(150);
+    expect(result.revenueChartData).toHaveLength(3);
+    expect(result.alerts).toEqual([
+      expect.stringContaining('売上が前日比50%増加'),
+      expect.stringContaining('患者数が前日比100%減少'),
+    ]);
+  });
+
+  it('does not fill revenue gaps with nearby dates', async () => {
+    const { client } = createMockDashboardClient({
+      revenue: [
+        { revenue_date: '2026-06-10', total_revenue: 100 },
+        { revenue_date: '2026-06-13', total_revenue: 999 },
+      ],
+    });
+    const result = await fetchDashboardReadModel({
+      supabase: client,
+      clinicId,
+      now,
+    });
+    expect(result.dailyData.revenue).toBe(0);
+    expect(result.alerts).toEqual([]);
+  });
+
+  it.each(['daily_reports', 'daily_revenue_summary'] as const)(
+    'propagates denied %s reads',
+    async failedTable => {
+      const { client } = createMockDashboardClient({ failedTable });
+      await expect(
+        fetchDashboardReadModel({ supabase: client, clinicId, now })
+      ).rejects.toMatchObject({ code: '42501' });
+    }
+  );
 });
