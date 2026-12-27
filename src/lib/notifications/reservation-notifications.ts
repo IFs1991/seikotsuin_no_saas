@@ -582,7 +582,7 @@ async function fetchCustomerNotificationProfile(
 ): Promise<CustomerNotificationProfile | null> {
   const { data, error } = await supabase
     .from('customers')
-    .select('*')
+    .select('email, line_user_id')
     .eq('id', customerId)
     .eq('clinic_id', clinicId)
     .eq('is_deleted', false)
