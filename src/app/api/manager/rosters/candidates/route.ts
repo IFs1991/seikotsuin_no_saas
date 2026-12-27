@@ -535,11 +535,13 @@ export async function GET(request: NextRequest) {
       date,
       periodId
     );
-    const existingShifts = await fetchExistingShifts(
-      adminClient,
-      candidateStaff.map(staff => staff.staffId),
-      date
-    );
+    const existingShifts = shiftRequests.some(isCandidateRequest)
+      ? await fetchExistingShifts(
+          adminClient,
+          candidateStaff.map(staff => staff.staffId),
+          date
+        )
+      : [];
     const { candidates, blocked } = buildCandidates(
       candidateStaff,
       shiftRequests,
