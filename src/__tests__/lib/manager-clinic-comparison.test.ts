@@ -56,19 +56,18 @@ describe('manager clinic comparison builder', () => {
         revenueRow('clinic-b', 100000),
       ],
       reservations: [
-        { id: 'reservation-a', clinicId: 'clinic-a', status: 'completed' },
-        { id: 'reservation-b', clinicId: 'clinic-a', status: 'cancelled' },
-        { id: 'reservation-c', clinicId: 'clinic-b', status: 'confirmed' },
+        { clinicId: 'clinic-a', status: 'completed' },
+        { clinicId: 'clinic-a', status: 'cancelled' },
+        { clinicId: 'clinic-b', status: 'confirmed' },
         {
-          id: 'reservation-outside',
           clinicId: 'unassigned-clinic',
           status: 'completed',
         },
       ],
       previousReservations: [
-        { id: 'previous-a', clinicId: 'clinic-a', status: 'completed' },
-        { id: 'previous-b', clinicId: 'clinic-b', status: 'completed' },
-        { id: 'previous-c', clinicId: 'clinic-b', status: 'completed' },
+        { clinicId: 'clinic-a', status: 'completed' },
+        { clinicId: 'clinic-b', status: 'completed' },
+        { clinicId: 'clinic-b', status: 'completed' },
       ],
     });
 
