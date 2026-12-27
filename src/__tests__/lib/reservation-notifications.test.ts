@@ -1,6 +1,7 @@
 import {
   enqueuePatientReservationEmail,
   enqueuePatientReservationNotification,
+  enqueuePublicReservationNotifications,
 } from '@/lib/notifications/reservation-notifications';
 
 type NotificationClient = Parameters<typeof enqueuePatientReservationEmail>[0];
@@ -37,7 +38,20 @@ function createNotificationClient(params: {
     }),
   });
 
+  const profile = {
+    select: jest.fn().mockReturnThis(),
+    eq: jest.fn().mockReturnThis(),
+    maybeSingle: jest.fn(),
+  };
   const from = jest.fn((table: string) => {
+    if (table === 'customers') return profile;
+    if (table === 'resources' || table === 'clinic_settings') {
+      return {
+        select: jest.fn().mockReturnThis(),
+        eq: jest.fn().mockReturnThis(),
+        maybeSingle: jest.fn().mockResolvedValue({ data: null, error: null }),
+      };
+    }
     if (table === 'reservation_notifications') {
       return {
         upsert,
@@ -53,6 +67,7 @@ function createNotificationClient(params: {
 
   return {
     client: { from: from as NotificationClient['from'] },
+    profile,
     upsert,
     update,
     emailInsert,
@@ -76,6 +91,54 @@ const baseInput = {
   },
   dedupeTimestamp: '2026-07-09T09:00:00.000Z',
 };
+
+describe('public reservation notification profile', () => {
+  it.each([
+    ['clinic-001', 'found', 'stored@example.com'],
+    ['clinic-002', 'missing', 'booking@example.com'],
+    ['clinic-002', 'error', 'booking@example.com'],
+  ])(
+    'reads only delivery fields for %s (%s)',
+    async (clinicId, result, recipient) => {
+      const { client, profile, upsert } = createNotificationClient({
+        claimData: { id: 'notification-001' },
+        claimError: null,
+      });
+      profile.maybeSingle.mockResolvedValue({
+        data:
+          result === 'found' ? { email: recipient, line_user_id: null } : null,
+        error: result === 'error' ? { message: 'lookup failed' } : null,
+      });
+      await enqueuePublicReservationNotifications(client, {
+        ...baseInput.payload,
+        clinicId,
+        reservationId: baseInput.reservationId,
+        customerId: baseInput.customerId,
+        customerEmail: 'booking@example.com',
+        resourceId: 'resource-001',
+        channel: 'web',
+        intakeSummary: [],
+        updatedAt: baseInput.dedupeTimestamp,
+      });
+
+      expect(profile.select).toHaveBeenCalledWith('email, line_user_id');
+      expect(profile.eq.mock.calls).toEqual([
+        ['id', baseInput.customerId],
+        ['clinic_id', clinicId],
+        ['is_deleted', false],
+      ]);
+      expect(upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          channel: 'email',
+          detail: expect.objectContaining({
+            enqueue: expect.objectContaining({ to_email: recipient }),
+          }),
+        }),
+        expect.anything()
+      );
+    }
+  );
+});
 
 describe('reservation notification idempotency', () => {
   it('enqueues email after successfully claiming the notification log', async () => {
