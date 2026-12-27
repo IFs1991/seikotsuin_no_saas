@@ -52,19 +52,10 @@ describe('API integration with Supabase staging data mocks', () => {
       insurance_revenue: 50000,
       private_revenue: 70000,
     };
+    const today = toJstDateKey(new Date());
     const revenueTrend = [
-      {
-        revenue_date: '2025-09-25',
-        total_revenue: 120000,
-        insurance_revenue: 50000,
-        private_revenue: 70000,
-      },
-      {
-        revenue_date: '2025-09-26',
-        total_revenue: 135000,
-        insurance_revenue: 54000,
-        private_revenue: 81000,
-      },
+      { revenue_date: addJSTCalendarDays(today, -1), ...yesterdayRevenue },
+      { revenue_date: today, ...dailyRevenue },
     ];
     const visits = [
       { patient_id: 'p1' },
@@ -87,8 +78,7 @@ describe('API integration with Supabase staging data mocks', () => {
     ];
 
     const supabase = createDashboardSupabaseMock({
-      dailyRevenue,
-      yesterdayRevenue,
+      clinicId,
       revenueTrend,
       visits,
       yesterdayVisits,
@@ -140,10 +130,13 @@ describe('API integration with Supabase staging data mocks', () => {
       { patient_id: 'p3' },
     ];
 
+    const today = toJstDateKey(new Date());
     const supabase = createDashboardSupabaseMock({
-      dailyRevenue: todayRevenue,
-      yesterdayRevenue,
-      revenueTrend: [],
+      clinicId,
+      revenueTrend: [
+        { revenue_date: addJSTCalendarDays(today, -1), ...yesterdayRevenue },
+        { revenue_date: today, ...todayRevenue },
+      ],
       visits,
       yesterdayVisits,
       aiComment: null,
@@ -282,25 +275,20 @@ describe('API integration with Supabase staging data mocks', () => {
 });
 
 function createDashboardSupabaseMock({
-  dailyRevenue,
-  yesterdayRevenue,
+  clinicId,
   revenueTrend,
   visits,
   yesterdayVisits,
   aiComment,
   heatmap,
 }: {
-  dailyRevenue: {
+  clinicId: string;
+  revenueTrend: Array<{
+    revenue_date: string;
     total_revenue: number;
     insurance_revenue: number;
     private_revenue: number;
-  };
-  yesterdayRevenue?: {
-    total_revenue: number;
-    insurance_revenue: number;
-    private_revenue: number;
-  } | null;
-  revenueTrend: Array<Record<string, unknown>>;
+  }>;
   visits: Array<Record<string, unknown>>;
   yesterdayVisits?: Array<Record<string, unknown>>;
   aiComment: Record<string, unknown> | null;
@@ -317,52 +305,19 @@ function createDashboardSupabaseMock({
         return {
           select: jest.fn(() => ({
             eq: jest.fn((field: string, value: string) => {
-              if (field === 'clinic_id') {
-                return {
-                  eq: jest.fn((dateField: string, dateValue: string) => {
-                    if (dateField === 'revenue_date') {
-                      const isToday = dateValue === today;
-                      const isYesterday = dateValue === yesterday;
-                      const resolveSingle = jest.fn(async () => ({
-                        data: isToday
-                          ? dailyRevenue
-                          : isYesterday
-                            ? yesterdayRevenue || null
-                            : null,
-                        error:
-                          !isToday && !isYesterday
-                            ? { code: 'PGRST116' }
-                            : isYesterday && !yesterdayRevenue
-                              ? { code: 'PGRST116' }
-                              : null,
-                      }));
-                      return {
-                        single: resolveSingle,
-                        maybeSingle: resolveSingle,
-                      };
-                    }
-                    const resolveSingle = jest.fn(async () => ({
-                      data: dailyRevenue,
-                      error: null,
-                    }));
-                    return {
-                      single: resolveSingle,
-                      maybeSingle: resolveSingle,
-                    };
-                  }),
-                  gte: jest.fn(() => ({
+              expect([field, value]).toEqual(['clinic_id', clinicId]);
+              return {
+                gte: jest.fn((dateField: string, start: string) => {
+                  expect(dateField).toBe('revenue_date');
+                  return {
                     order: jest.fn(async () => ({
-                      data: revenueTrend,
+                      data: revenueTrend.filter(
+                        row => row.revenue_date >= start
+                      ),
                       error: null,
                     })),
-                  })),
-                };
-              }
-              return {
-                single: jest.fn(async () => ({
-                  data: dailyRevenue,
-                  error: null,
-                })),
+                  };
+                }),
               };
             }),
           })),
@@ -370,24 +325,31 @@ function createDashboardSupabaseMock({
       }
 
       if (table === 'daily_reports') {
+        const reports = [
+          { report_date: today, total_patients: visits.length },
+          {
+            report_date: yesterday,
+            total_patients: yesterdayVisits?.length ?? 0,
+          },
+        ];
         return {
           select: jest.fn(() => ({
-            eq: jest.fn(() => ({
-              eq: jest.fn((_field: string, dateValue: string) => ({
-                maybeSingle: jest.fn(async () => {
-                  const isToday = dateValue === today;
-                  const isYesterday = dateValue === yesterday;
-                  const rows = isYesterday ? (yesterdayVisits ?? []) : visits;
-                  return {
-                    data:
-                      isToday || isYesterday
-                        ? { total_patients: rows.length }
-                        : null,
-                    error: null,
-                  };
-                }),
-              })),
-            })),
+            eq: jest.fn((field: string, value: string) => {
+              expect([field, value]).toEqual(['clinic_id', clinicId]);
+              return {
+                in: jest.fn(
+                  async (dateField: string, dates: readonly string[]) => {
+                    expect(dateField).toBe('report_date');
+                    return {
+                      data: reports.filter(row =>
+                        dates.includes(row.report_date)
+                      ),
+                      error: null,
+                    };
+                  }
+                ),
+              };
+            }),
           })),
         };
       }

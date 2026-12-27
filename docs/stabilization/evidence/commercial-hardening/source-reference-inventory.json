@@ -34,7 +34,7 @@
         },
         {
           "path": "src/lib/dashboard/read-model.ts",
-          "line": 145,
+          "line": 106,
           "clientModule": false
         }
       ]
@@ -1210,7 +1210,7 @@
         },
         {
           "path": "src/lib/dashboard/read-model.ts",
-          "line": 136,
+          "line": 98,
           "clientModule": false
         }
       ]
@@ -3878,7 +3878,7 @@
       "calls": [
         {
           "path": "src/lib/dashboard/read-model.ts",
-          "line": 162,
+          "line": 123,
           "clientModule": false
         }
       ]
@@ -4235,17 +4235,7 @@
         },
         {
           "path": "src/lib/dashboard/read-model.ts",
-          "line": 118,
-          "clientModule": false
-        },
-        {
-          "path": "src/lib/dashboard/read-model.ts",
-          "line": 127,
-          "clientModule": false
-        },
-        {
-          "path": "src/lib/dashboard/read-model.ts",
-          "line": 154,
+          "line": 115,
           "clientModule": false
         },
         {
