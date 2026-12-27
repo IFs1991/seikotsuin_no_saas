@@ -3,9 +3,8 @@ import { NextRequest } from 'next/server';
 import { ADMIN_USER_ROLE_VALUES, normalizeRole } from '@/lib/constants/roles';
 import {
   createDashboardSupabaseReadModelClient,
-  fetchDashboardReadModel,
+  fetchDashboardReadModelWithReportStatus,
 } from '@/lib/dashboard/read-model';
-import { fetchDailyReportsReadModel } from '@/lib/daily-reports/read-model';
 import { AppError } from '@/lib/error-handler';
 import { createLogger } from '@/lib/logger';
 import {
@@ -99,19 +98,7 @@ async function fetchHomeReservationSummary(params: {
   return summarizeReservationStatuses(data ?? []);
 }
 
-async function fetchHomeDailyReportStatus(params: {
-  supabase: SupabaseServerClient;
-  clinicId: string;
-  date: string;
-}): Promise<HomeDailyReportStatus> {
-  const dailyReports = await fetchDailyReportsReadModel({
-    supabase: params.supabase,
-    clinicId: params.clinicId,
-    startDate: params.date,
-    endDate: params.date,
-  });
-  const submitted = dailyReports.reports.length > 0;
-
+function buildHomeDailyReportStatus(submitted: boolean): HomeDailyReportStatus {
   return {
     done: submitted ? 1 : 0,
     review: 0,
@@ -298,36 +285,32 @@ export async function GET(request: NextRequest) {
       })
     : Promise.resolve(null);
 
-  const [dashboard, reservationSummary, dailyReportStatus, clinicCards] =
-    await Promise.all([
-      fetchDashboardReadModel({
-        supabase: createDashboardSupabaseReadModelClient(
-          access.supabase,
-          legacyAnalyticsSupabase
-        ),
-        clinicId,
-        now: dateKeyToUtcMidnight(date),
-      }),
-      fetchHomeReservationSummary({
-        supabase: access.supabase,
-        clinicId,
-        date,
-      }),
-      fetchHomeDailyReportStatus({
-        supabase: access.supabase,
-        clinicId,
-        date,
-      }),
-      clinicCardsPromise,
-    ]);
+  const [dashboardResult, reservationSummary, clinicCards] = await Promise.all([
+    fetchDashboardReadModelWithReportStatus({
+      supabase: createDashboardSupabaseReadModelClient(
+        access.supabase,
+        legacyAnalyticsSupabase
+      ),
+      clinicId,
+      now: dateKeyToUtcMidnight(date),
+    }),
+    fetchHomeReservationSummary({
+      supabase: access.supabase,
+      clinicId,
+      date,
+    }),
+    clinicCardsPromise,
+  ]);
 
   const data: MobileUiuxHomeResponse = {
     clinicId,
     date,
     timezone: JST_TIMEZONE,
-    dashboard,
+    dashboard: dashboardResult.dashboard,
     reservationSummary,
-    dailyReportStatus,
+    dailyReportStatus: buildHomeDailyReportStatus(
+      dashboardResult.hasTodayPatientReport
+    ),
     ...(clinicCards ? { clinicCards } : {}),
   };
 

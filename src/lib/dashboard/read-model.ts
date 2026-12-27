@@ -447,6 +447,13 @@ async function fetchHeatmapData(params: {
 export async function fetchDashboardReadModel(
   params: FetchDashboardReadModelParams
 ): Promise<DashboardData> {
+  const { dashboard } = await fetchDashboardReadModelWithReportStatus(params);
+  return dashboard;
+}
+
+export async function fetchDashboardReadModelWithReportStatus(
+  params: FetchDashboardReadModelParams
+): Promise<{ dashboard: DashboardData; hasTodayPatientReport: boolean }> {
   const dateKeys = getDashboardDateKeys(params.now ?? new Date());
   const [reports, aiComment, revenueChartRows, heatmapData] = await Promise.all(
     [
@@ -490,7 +497,8 @@ export async function fetchDashboardReadModel(
   const previousRevenueAmount = toNumber(previousRevenue?.total_revenue);
   const previousPatients = toNumber(yesterdayReport?.total_patients);
 
-  return {
+  const hasTodayPatientReport = todayReport !== undefined;
+  const dashboard: DashboardData = {
     dailyData: {
       revenue: todayRevenue,
       patients: todayPatients,
@@ -505,8 +513,9 @@ export async function fetchDashboardReadModel(
       previousRevenue: previousRevenueAmount,
       todayPatients,
       previousPatients,
-      hasTodayPatientReport: todayReport !== undefined,
+      hasTodayPatientReport,
       hasYesterdayPatientReport: yesterdayReport !== undefined,
     }),
   };
+  return { dashboard, hasTodayPatientReport };
 }

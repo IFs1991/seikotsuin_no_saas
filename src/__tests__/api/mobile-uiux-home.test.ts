@@ -3,9 +3,8 @@ import { NextRequest } from 'next/server';
 import { ensureClinicAccess } from '@/lib/supabase/guards';
 import {
   createDashboardSupabaseReadModelClient,
-  fetchDashboardReadModel,
+  fetchDashboardReadModelWithReportStatus,
 } from '@/lib/dashboard/read-model';
-import { fetchDailyReportsReadModel } from '@/lib/daily-reports/read-model';
 import {
   evaluateMobileUiuxEnvRollout,
   resolveMobileUiuxPrincipal,
@@ -21,11 +20,7 @@ jest.mock('@/lib/supabase/guards', () => ({
 
 jest.mock('@/lib/dashboard/read-model', () => ({
   createDashboardSupabaseReadModelClient: jest.fn(),
-  fetchDashboardReadModel: jest.fn(),
-}));
-
-jest.mock('@/lib/daily-reports/read-model', () => ({
-  fetchDailyReportsReadModel: jest.fn(),
+  fetchDashboardReadModelWithReportStatus: jest.fn(),
 }));
 
 jest.mock('@/lib/mobile-uiux/access', () => ({
@@ -50,8 +45,9 @@ const ensureClinicAccessMock = jest.mocked(ensureClinicAccess);
 const createDashboardSupabaseReadModelClientMock = jest.mocked(
   createDashboardSupabaseReadModelClient
 );
-const fetchDashboardReadModelMock = jest.mocked(fetchDashboardReadModel);
-const fetchDailyReportsReadModelMock = jest.mocked(fetchDailyReportsReadModel);
+const fetchDashboardReadModelMock = jest.mocked(
+  fetchDashboardReadModelWithReportStatus
+);
 const resolveMobileUiuxPrincipalMock = jest.mocked(resolveMobileUiuxPrincipal);
 const evaluateMobileUiuxEnvRolloutMock = jest.mocked(
   evaluateMobileUiuxEnvRollout
@@ -133,33 +129,13 @@ describe('GET /api/mobile-uiux/home', () => {
       dashboardReadModelClient
     );
     createAdminClientMock.mockReturnValue(legacyAnalyticsSupabase);
-    fetchDashboardReadModelMock.mockResolvedValue(dashboardData);
+    fetchDashboardReadModelMock.mockResolvedValue({
+      dashboard: dashboardData,
+      hasTodayPatientReport: true,
+    });
     reservationQuery.returns.mockResolvedValue({
       data: reservationRows,
       error: null,
-    });
-    fetchDailyReportsReadModelMock.mockResolvedValue({
-      reports: [
-        {
-          id: 'report-1',
-          reportDate: '2026-06-12',
-          staffName: 'BFF 先生',
-          totalPatients: 18,
-          newPatients: 3,
-          totalRevenue: 120000,
-          insuranceRevenue: 40000,
-          privateRevenue: 80000,
-          reportText: 'free text should not be returned by home status',
-          createdAt: '2026-06-12T10:00:00.000Z',
-        },
-      ],
-      summary: {
-        totalReports: 1,
-        averagePatients: 18,
-        averageRevenue: 120000,
-        totalRevenue: 120000,
-      },
-      monthlyTrends: [],
     });
   });
 
@@ -206,12 +182,6 @@ describe('GET /api/mobile-uiux/home', () => {
     expect(scopedSupabase.from).toHaveBeenCalledWith('reservation_list_view');
     expect(reservationQuery.select).toHaveBeenCalledWith('status');
     expect(reservationQuery.eq).toHaveBeenCalledWith('clinic_id', clinicId);
-    expect(fetchDailyReportsReadModelMock).toHaveBeenCalledWith({
-      supabase: scopedSupabase,
-      clinicId,
-      startDate: '2026-06-12',
-      endDate: '2026-06-12',
-    });
     expect(payload).toEqual({
       success: true,
       data: {
@@ -240,9 +210,7 @@ describe('GET /api/mobile-uiux/home', () => {
         /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/
       ),
     });
-    expect(JSON.stringify(payload)).not.toContain(
-      'free text should not be returned by home status'
-    );
+    expect(payload.data.dashboard).not.toHaveProperty('hasTodayPatientReport');
   });
 
   it('returns 403 for clinic scope violations from the PC dashboard guard', async () => {
