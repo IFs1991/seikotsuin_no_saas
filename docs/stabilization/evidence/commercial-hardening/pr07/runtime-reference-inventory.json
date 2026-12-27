@@ -89,7 +89,7 @@
     {
       "name": "get_hourly_visit_pattern",
       "path": "src/lib/dashboard/read-model.ts",
-      "line": 162,
+      "line": 123,
       "methods": []
     }
   ],
