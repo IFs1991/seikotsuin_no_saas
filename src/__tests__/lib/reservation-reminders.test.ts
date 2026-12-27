@@ -45,6 +45,8 @@ function buildReminderClient(
   options: {
     lastSuccessfulRunAt?: string | null;
     clinicsError?: QueryError | null;
+    clinics?: { id: string; name: string }[];
+    reservationsError?: QueryError | null;
     enqueueOutcome?: 'enqueued' | 'duplicate' | 'skipped';
   } = {}
 ) {
@@ -60,7 +62,7 @@ function buildReminderClient(
     .fn()
     .mockResolvedValue({ data: null, error: null });
   const clinicsQuery = createThenableQuery({
-    data: [{ id: 'clinic-001', name: 'テスト整骨院' }],
+    data: options.clinics ?? [{ id: 'clinic-001', name: 'テスト整骨院' }],
     error: options.clinicsError ?? null,
   });
   const settingsQuery = createThenableQuery({
@@ -86,7 +88,7 @@ function buildReminderClient(
         end_time: new Date(now.getTime() + 210 * 60 * 1000).toISOString(),
       },
     ],
-    error: null,
+    error: options.reservationsError ?? null,
   });
   const customerQuery = createThenableQuery({
     data: {
@@ -141,7 +143,10 @@ function buildReminderClient(
 
   return {
     client,
+    internalJobRunsSelect,
     internalJobRunsUpsert,
+    settingsQuery,
+    reservationsQuery,
   };
 }
 
@@ -262,6 +267,94 @@ describe('reservation reminder scheduling', () => {
       { onConflict: 'job_name' }
     );
   });
+
+  it('reads reservations only at 18:00 JST across 288 default five-minute runs', async () => {
+    const {
+      client,
+      internalJobRunsSelect,
+      internalJobRunsUpsert,
+      settingsQuery,
+      reservationsQuery,
+    } = buildReminderClient();
+    settingsQuery.maybeSingle.mockResolvedValue({ data: null, error: null });
+    let previous = new Date('2026-07-09T00:00:00+09:00');
+    for (let run = 0; run < 288; run += 1) {
+      internalJobRunsSelect.maybeSingle.mockResolvedValueOnce({
+        data: { last_successful_run_at: previous.toISOString() },
+        error: null,
+      });
+      const now = new Date(previous.getTime() + 5 * 60 * 1000);
+      await processReservationReminders(client, { now });
+      previous = now;
+    }
+
+    expect(settingsQuery.maybeSingle).toHaveBeenCalledTimes(288);
+    expect(internalJobRunsUpsert).toHaveBeenCalledTimes(288);
+    expect(mockEnqueuePatientReservationNotification).toHaveBeenCalledTimes(1);
+    expect(reservationsQuery.gte).toHaveBeenCalledTimes(1);
+    expect(reservationsQuery.gte).toHaveBeenCalledWith(
+      'start_time',
+      '2026-07-09T09:00:00.000Z'
+    );
+  });
+
+  it('catches up a previous JST day after midnight using the clinic send hour', async () => {
+    const { client, settingsQuery, reservationsQuery } = buildReminderClient({
+      clinics: [
+        { id: 'clinic-001', name: 'A' },
+        { id: 'clinic-002', name: 'B' },
+      ],
+      lastSuccessfulRunAt: '2026-07-09T18:00:00+09:00',
+    });
+    settingsQuery.maybeSingle
+      .mockResolvedValueOnce({
+        data: { settings: { reminders: { dayBefore: { sendAtHour: 21 } } } },
+        error: null,
+      })
+      .mockResolvedValueOnce({ data: null, error: null });
+
+    await processReservationReminders(client, {
+      now: new Date('2026-07-10T00:05:00+09:00'),
+    });
+
+    expect(reservationsQuery.eq).toHaveBeenCalledWith(
+      'clinic_id',
+      'clinic-001'
+    );
+    expect(reservationsQuery.eq).not.toHaveBeenCalledWith(
+      'clinic_id',
+      'clinic-002'
+    );
+    expect(mockEnqueuePatientReservationNotification).toHaveBeenCalledTimes(1);
+    expect(mockEnqueuePatientReservationNotification).toHaveBeenCalledWith(
+      client,
+      expect.objectContaining({
+        clinicId: 'clinic-001',
+        notificationType: 'reminder_day_before',
+        scheduledFor: '2026-07-09T12:00:00.000Z',
+      })
+    );
+  });
+
+  it.each<[string, QueryError | null]>([
+    ['2026-07-09T18:00:00+09:00', null],
+    ['2026-07-09T10:00:00+09:00', { message: 'settings load failed' }],
+  ])(
+    'preserves the watermark on reservation failure at %s with settings error %j',
+    async (now, error) => {
+      const { client, settingsQuery, internalJobRunsUpsert } =
+        buildReminderClient({
+          reservationsError: { message: 'reservation load failed' },
+        });
+      settingsQuery.maybeSingle.mockResolvedValue({ data: null, error });
+      await expect(
+        processReservationReminders(client, {
+          now: new Date(now),
+        })
+      ).rejects.toThrow('reservation load failed');
+      expect(internalJobRunsUpsert).not.toHaveBeenCalled();
+    }
+  );
 
   it('処理失敗時はjob runを更新しない', async () => {
     const { client, internalJobRunsUpsert } = buildReminderClient({
