@@ -106,24 +106,6 @@ function isWithinReminderWindow(date: Date, window: ReminderWindow): boolean {
   );
 }
 
-function shouldFetchReminderReservations(
-  reminders: BookingCalendarReminders,
-  window: ReminderWindow
-): boolean {
-  // Same-day delivery depends on each reservation's start time.
-  if (reminders.sameDay.enabled) return true;
-  if (!reminders.dayBefore.enabled) return false;
-
-  // The 24-hour lookback can span two JST dates when catching up after midnight.
-  const time = `${padHour(reminders.dayBefore.sendAtHour)}:00`;
-  return [window.from, window.to].some(date =>
-    isWithinReminderWindow(
-      jstDateTimeToDate(toJSTDateString(date), time),
-      window
-    )
-  );
-}
-
 export function getDueReservationReminders(
   reservationStartIso: string,
   reminders: BookingCalendarReminders,
@@ -328,6 +310,24 @@ function getReminderTemplateType(
   return notificationType === 'reminder_day_before'
     ? 'reminder_day_before'
     : 'reminder_same_day';
+}
+
+function shouldFetchReminderReservations(
+  reminders: BookingCalendarReminders,
+  window: ReminderWindow
+): boolean {
+  // Same-day delivery depends on each reservation's start time.
+  if (reminders.sameDay.enabled) return true;
+  if (!reminders.dayBefore.enabled) return false;
+
+  // The 24-hour lookback can span two JST dates when catching up after midnight.
+  const time = `${padHour(reminders.dayBefore.sendAtHour)}:00`;
+  return [window.from, window.to].some(date =>
+    isWithinReminderWindow(
+      jstDateTimeToDate(toJSTDateString(date), time),
+      window
+    )
+  );
 }
 
 export async function processReservationReminders(
