@@ -155,7 +155,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 async function fetchBookingCalendarReminders(
   supabase: ReminderSupabaseClient,
   clinicId: string
-): Promise<BookingCalendarReminders> {
+): Promise<BookingCalendarReminders | null> {
   const { data, error } = await supabase
     .from('clinic_settings')
     .select('settings')
@@ -168,7 +168,7 @@ async function fetchBookingCalendarReminders(
       clinicId,
       error: error.message,
     });
-    return normalizeBookingCalendarReminders(null);
+    return null;
   }
 
   const settings = isRecord(data?.settings) ? data.settings : {};
@@ -312,6 +312,24 @@ function getReminderTemplateType(
     : 'reminder_same_day';
 }
 
+function shouldFetchReminderReservations(
+  reminders: BookingCalendarReminders,
+  window: ReminderWindow
+): boolean {
+  // Same-day delivery depends on each reservation's start time.
+  if (reminders.sameDay.enabled) return true;
+  if (!reminders.dayBefore.enabled) return false;
+
+  // The 24-hour lookback can span two JST dates when catching up after midnight.
+  const time = `${padHour(reminders.dayBefore.sendAtHour)}:00`;
+  return [window.from, window.to].some(date =>
+    isWithinReminderWindow(
+      jstDateTimeToDate(toJSTDateString(date), time),
+      window
+    )
+  );
+}
+
 export async function processReservationReminders(
   supabase: ReminderSupabaseClient,
   options: ProcessReservationRemindersOptions = {}
@@ -332,11 +350,14 @@ export async function processReservationReminders(
   };
 
   for (const clinic of clinics) {
-    const reminders = await fetchBookingCalendarReminders(supabase, clinic.id);
-    if (!reminders.dayBefore.enabled && !reminders.sameDay.enabled) {
+    const settings = await fetchBookingCalendarReminders(supabase, clinic.id);
+    // On settings failure keep the original scan so a second read failure
+    // still prevents advancing the job watermark.
+    if (settings && !shouldFetchReminderReservations(settings, window)) {
       continue;
     }
 
+    const reminders = settings ?? normalizeBookingCalendarReminders(null);
     const reservations = await fetchReminderReservations(
       supabase,
       clinic.id,
