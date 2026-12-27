@@ -55,21 +55,18 @@ const staffResources: StaffResourceRecord[] = [
 
 const reservations: ReservationMetricRecord[] = [
   {
-    id: 'reservation-a-1',
     clinicId: clinicA,
     staffId: staffA,
     status: 'completed',
     startsAt: '2026-06-01T00:00:00.000Z',
   },
   {
-    id: 'reservation-a-2',
     clinicId: clinicA,
     staffId: staffA,
     status: 'canceled',
     startsAt: '2026-06-02T00:00:00.000Z',
   },
   {
-    id: 'reservation-b-1',
     clinicId: clinicB,
     staffId: staffB,
     status: 'arrived',
@@ -79,7 +76,6 @@ const reservations: ReservationMetricRecord[] = [
 
 const shifts: StaffShiftMetricRecord[] = [
   {
-    id: 'shift-b',
     clinicId: clinicB,
     staffId: staffB,
     shiftDate: '2026-06-03T00:00:00.000Z',
@@ -88,21 +84,18 @@ const shifts: StaffShiftMetricRecord[] = [
 
 const dailyReportItems: DailyReportItemMetricRecord[] = [
   {
-    id: 'item-a',
     clinicId: clinicA,
     staffResourceId: staffA,
     reportDate: '2026-06-01',
     fee: 10000,
   },
   {
-    id: 'item-null',
     clinicId: clinicA,
     staffResourceId: null,
     reportDate: '2026-06-01',
     fee: 99999,
   },
   {
-    id: 'item-b',
     clinicId: clinicB,
     staffResourceId: staffB,
     reportDate: '2026-06-03',
@@ -131,28 +124,24 @@ function build(
     dailyReportItems,
     previousReservations: [
       {
-        id: 'previous-a-1',
         clinicId: clinicA,
         staffId: staffA,
         status: 'completed',
         startsAt: '2026-05-01T00:00:00.000Z',
       },
       {
-        id: 'previous-a-2',
         clinicId: clinicA,
         staffId: staffA,
         status: 'completed',
         startsAt: '2026-05-02T00:00:00.000Z',
       },
       {
-        id: 'previous-a-3',
         clinicId: clinicA,
         staffId: staffA,
         status: 'completed',
         startsAt: '2026-05-03T00:00:00.000Z',
       },
       {
-        id: 'previous-a-4',
         clinicId: clinicA,
         staffId: staffA,
         status: 'completed',
@@ -161,7 +150,6 @@ function build(
     ],
     previousDailyReportItems: [
       {
-        id: 'previous-item-a',
         clinicId: clinicA,
         staffResourceId: staffA,
         reportDate: '2026-05-01',
@@ -285,7 +273,6 @@ describe('manager staff analysis builder', () => {
     const response = build({
       reservations: [
         {
-          id: 'reservation-jst-boundary',
           clinicId: clinicA,
           staffId: staffA,
           status: 'completed',

@@ -66,12 +66,15 @@ class SupabaseQueryMock {
   private rows: MockTableRow[];
   private rangeStart = 0;
   private rangeEnd = 999;
+  columns = '';
+  orderBy = '';
 
   constructor(rows: MockTableRow[]) {
     this.rows = rows;
   }
 
-  select() {
+  select(columns: string) {
+    this.columns = columns;
     return this;
   }
 
@@ -98,7 +101,8 @@ class SupabaseQueryMock {
     return this;
   }
 
-  order() {
+  order(column: string) {
+    this.orderBy = column;
     return this;
   }
 
@@ -109,9 +113,14 @@ class SupabaseQueryMock {
     return this;
   }
 
-  returns<T>() {
+  returns() {
+    const columns = this.columns.split(',').map(column => column.trim());
     return Promise.resolve({
-      data: this.rows.slice(this.rangeStart, this.rangeEnd + 1) as T,
+      data: this.rows.slice(this.rangeStart, this.rangeEnd + 1).map(row =>
+        Object.fromEntries(
+          Object.entries(row).filter(([key]) => columns.includes(key))
+        )
+      ),
       error: null,
     });
   }
@@ -215,10 +224,15 @@ function mockAdminClient(
     ],
   };
 
+  const queries: SupabaseQueryMock[] = [];
   createAdminClientMock.mockReturnValue({
-    from: (table: MockTableName) =>
-      new SupabaseQueryMock(overrides[table] ?? tables[table]),
+    from: (table: MockTableName) => {
+      const query = new SupabaseQueryMock(overrides[table] ?? tables[table]);
+      queries.push(query);
+      return query;
+    },
   });
+  return queries;
 }
 
 async function getAnalysis(path = '/api/manager/staff-analysis') {
@@ -313,10 +327,20 @@ describe('GET /api/manager/staff-analysis', () => {
         is_deleted: false,
       })
     );
-    mockAdminClient({ reservations: manyReservations });
+    const queries = mockAdminClient({
+      reservations: manyReservations,
+      staff_shifts: manyReservations,
+      daily_report_items: manyReservations.map(row => ({
+        id: row.id,
+        clinic_id: row.clinic_id,
+        staff_resource_id: row.staff_id,
+        report_date: '2026-06-01',
+        fee: 10000,
+      })),
+    });
 
     const response = await getAnalysis(
-      '/api/manager/staff-analysis?period=custom&start_date=2026-06-01&end_date=2026-06-30'
+      '/api/manager/staff-analysis?period=custom&start_date=2026-06-01&end_date=2026-06-30&compare=none'
     );
     const json = await response.json();
 
@@ -327,6 +351,16 @@ describe('GET /api/manager/staff-analysis', () => {
     }
     expect(json.data.summary.reservationCount).toBe(1500);
     expect(json.data.summary.completedReservationCount).toBe(1500);
+    expect(json.data.summary.totalRevenue).toBe(15000000);
+    expect(json.data.summary.workingStaffCount).toBe(1);
+    expect(queries.every(query => query.orderBy === 'id')).toBe(true);
+    for (const columns of [
+      'clinic_id, staff_id, status, start_time',
+      'clinic_id, staff_id, start_time',
+      'clinic_id, staff_resource_id, report_date, fee',
+    ]) {
+      expect(queries.filter(query => query.columns === columns)).toHaveLength(2);
+    }
   });
 
   it('returns 403 for unassigned clinic_id', async () => {

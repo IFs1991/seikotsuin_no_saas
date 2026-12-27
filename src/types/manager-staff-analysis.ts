@@ -134,7 +134,6 @@ export type StaffResourceRecord = {
 };
 
 export type ReservationMetricRecord = {
-  id: string;
   clinicId: string;
   staffId: string;
   status: string;
@@ -142,14 +141,12 @@ export type ReservationMetricRecord = {
 };
 
 export type StaffShiftMetricRecord = {
-  id: string;
   clinicId: string;
   staffId: string;
   shiftDate: string;
 };
 
 export type DailyReportItemMetricRecord = {
-  id: string;
   clinicId: string;
   staffResourceId: string | null;
   reportDate: string;

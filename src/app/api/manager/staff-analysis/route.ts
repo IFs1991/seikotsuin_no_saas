@@ -45,7 +45,6 @@ type ResourceQueryRow = {
 };
 
 type ReservationQueryRow = {
-  id: string;
   clinic_id: string;
   staff_id: string;
   status: string;
@@ -53,14 +52,12 @@ type ReservationQueryRow = {
 };
 
 type StaffShiftQueryRow = {
-  id: string;
   clinic_id: string;
   staff_id: string;
   start_time: string;
 };
 
 type DailyReportItemQueryRow = {
-  id: string;
   clinic_id: string;
   staff_resource_id: string | null;
   report_date: string;
@@ -108,7 +105,6 @@ function toReservationRecord(
   row: ReservationQueryRow
 ): ReservationMetricRecord {
   return {
-    id: row.id,
     clinicId: row.clinic_id,
     staffId: row.staff_id,
     status: row.status,
@@ -118,7 +114,6 @@ function toReservationRecord(
 
 function toShiftRecord(row: StaffShiftQueryRow): StaffShiftMetricRecord {
   return {
-    id: row.id,
     clinicId: row.clinic_id,
     staffId: row.staff_id,
     shiftDate: row.start_time,
@@ -129,7 +124,6 @@ function toDailyReportItemRecord(
   row: DailyReportItemQueryRow
 ): DailyReportItemMetricRecord {
   return {
-    id: row.id,
     clinicId: row.clinic_id,
     staffResourceId: row.staff_resource_id,
     reportDate: row.report_date,
@@ -167,7 +161,7 @@ async function fetchReservations(
   const rows = await fetchAllRows<ReservationQueryRow>((from, to) => {
     let query = adminClient
       .from('reservations')
-      .select('id, clinic_id, staff_id, status, start_time')
+      .select('clinic_id, staff_id, status, start_time')
       .in('clinic_id', [...clinicIds])
       .eq('is_deleted', false);
 
@@ -193,7 +187,7 @@ async function fetchStaffShifts(
   const rows = await fetchAllRows<StaffShiftQueryRow>((from, to) => {
     let query = adminClient
       .from('staff_shifts')
-      .select('id, clinic_id, staff_id, start_time')
+      .select('clinic_id, staff_id, start_time')
       .in('clinic_id', [...clinicIds]);
 
     if (bounds.startIso) {
@@ -217,7 +211,7 @@ async function fetchDailyReportItems(
   const rows = await fetchAllRows<DailyReportItemQueryRow>((from, to) => {
     let query = adminClient
       .from('daily_report_items')
-      .select('id, clinic_id, staff_resource_id, report_date, fee')
+      .select('clinic_id, staff_resource_id, report_date, fee')
       .in('clinic_id', [...clinicIds]);
 
     if (period.startDate) {
