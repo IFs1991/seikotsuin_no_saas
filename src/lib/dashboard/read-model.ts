@@ -132,7 +132,8 @@ export function createDashboardSupabaseReadModelClient(
 }
 
 function toJstDateKey(date: Date): string {
-  return JST_DATE_KEY_FORMATTER.format(date);
+  // PostgreSQL returns four-digit years even when Intl omits leading zeros.
+  return JST_DATE_KEY_FORMATTER.format(date).padStart(10, '0');
 }
 
 function parseDateKey(dateKey: string): Date {

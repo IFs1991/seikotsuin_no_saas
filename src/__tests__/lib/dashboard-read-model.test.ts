@@ -86,6 +86,27 @@ describe('dashboard read model', () => {
       expect(chart?.searchParams.get('order')).toBe('revenue_date.asc');
     }
   );
+
+  it('matches PostgreSQL date keys for years below 1000', async () => {
+    const { client, requests } = createMockDashboardClient({
+      revenue: [{ revenue_date: '0999-12-31', total_revenue: 2500 }],
+      reports: [{ report_date: '0999-12-31', total_patients: 3 }],
+    });
+    const result = await fetchDashboardReadModel({
+      supabase: client,
+      clinicId,
+      now: new Date('0999-12-31T00:00:00Z'),
+    });
+
+    expect(result.dailyData).toMatchObject({ revenue: 2500, patients: 3 });
+    const reports = requests.find(url =>
+      url.pathname.endsWith('/daily_reports')
+    );
+    expect(reports?.searchParams.get('report_date')).toBe(
+      'in.(0999-12-31,0999-12-30)'
+    );
+  });
+
   it('uses daily_reports.total_patients for today patients without querying visits', async () => {
     const { client, requests } = createMockDashboardClient({
       revenue: [
