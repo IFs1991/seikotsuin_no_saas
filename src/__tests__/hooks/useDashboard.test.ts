@@ -162,6 +162,44 @@ describe('useDashboard', () => {
     expect(mockApi.api.dashboard.get).toHaveBeenCalledTimes(2);
   });
 
+  it('skips hidden polls and refreshes immediately on return and every five visible minutes', async () => {
+    jest.useFakeTimers();
+    const hidden = jest.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    const get = jest.mocked(mockApi.api.dashboard.get);
+    get.mockResolvedValue({ success: true, data: mockDashboardData });
+
+    try {
+      const { result, unmount } = renderHook(() => useDashboard(mockClinicId));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(get).toHaveBeenCalledTimes(1);
+      get.mockClear();
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(60 * 60 * 1000);
+      });
+      expect(get).not.toHaveBeenCalled();
+
+      hidden.mockReturnValue(false);
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(get).toHaveBeenCalledTimes(1);
+      expect(get).toHaveBeenCalledWith(mockClinicId);
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(5 * 60 * 1000);
+      });
+      expect(get).toHaveBeenCalledTimes(2);
+      unmount();
+      document.dispatchEvent(new Event('visibilitychange'));
+      jest.advanceTimersByTime(5 * 60 * 1000);
+      expect(get).toHaveBeenCalledTimes(2);
+    } finally {
+      hidden.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
   it('should fetch again when clinicId changes', async () => {
     (mockApi.api.dashboard.get as jest.Mock)
       .mockResolvedValueOnce({

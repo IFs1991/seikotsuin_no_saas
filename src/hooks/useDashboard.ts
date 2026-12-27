@@ -58,21 +58,19 @@ const useDashboard = (clinicId?: string | null): UseDashboardReturn => {
   useEffect(() => {
     fetchData();
 
-    // 5分ごとにデータを更新（リアルタイム性を向上）
-    const updateTimer = setInterval(fetchData, 300000);
-
-    // ページの可視性が変わった時の処理
-    const handleVisibilityChange = () => {
+    // 表示中は5分ごとに、非表示から戻ったときはすぐに更新する。
+    const refreshIfVisible = () => {
       if (!document.hidden) {
-        fetchData();
+        void fetchData();
       }
     };
 
-    document.addEventListener('visibilitychange', handleVisibilityChange);
+    const updateTimer = setInterval(refreshIfVisible, 300000);
+    document.addEventListener('visibilitychange', refreshIfVisible);
 
     return () => {
       clearInterval(updateTimer);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      document.removeEventListener('visibilitychange', refreshIfVisible);
     };
   }, [clinicId, fetchData]);
 
