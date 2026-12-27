@@ -332,7 +332,9 @@ export function useAdminNotifications({
     }
 
     const intervalId = window.setInterval(() => {
-      void refresh({ silent: true });
+      if (document.visibilityState !== 'hidden') {
+        void refresh({ silent: true });
+      }
     }, POLL_FALLBACK_INTERVAL_MS);
 
     const handleVisibilityChange = () => {
