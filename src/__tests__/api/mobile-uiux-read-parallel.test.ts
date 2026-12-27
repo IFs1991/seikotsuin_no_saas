@@ -4,7 +4,7 @@ import { createClient } from '@/lib/supabase';
 import { ensureClinicAccess } from '@/lib/supabase/guards';
 import {
   createDashboardSupabaseReadModelClient,
-  fetchDashboardReadModel,
+  fetchDashboardReadModelWithReportStatus,
 } from '@/lib/dashboard/read-model';
 import { fetchDailyReportsReadModel } from '@/lib/daily-reports/read-model';
 import { processClinicScopedBody } from '@/lib/route-helpers';
@@ -24,7 +24,7 @@ jest.mock('@/lib/supabase/guards', () => ({
 
 jest.mock('@/lib/dashboard/read-model', () => ({
   createDashboardSupabaseReadModelClient: jest.fn(),
-  fetchDashboardReadModel: jest.fn(),
+  fetchDashboardReadModelWithReportStatus: jest.fn(),
 }));
 
 jest.mock('@/lib/daily-reports/read-model', () => ({
@@ -40,7 +40,9 @@ const ensureClinicAccessMock = jest.mocked(ensureClinicAccess);
 const createDashboardSupabaseReadModelClientMock = jest.mocked(
   createDashboardSupabaseReadModelClient
 );
-const fetchDashboardReadModelMock = jest.mocked(fetchDashboardReadModel);
+const fetchDashboardReadModelMock = jest.mocked(
+  fetchDashboardReadModelWithReportStatus
+);
 const fetchDailyReportsReadModelMock = jest.mocked(fetchDailyReportsReadModel);
 const processClinicScopedBodyMock = jest.mocked(processClinicScopedBody);
 
@@ -116,10 +118,11 @@ describe('mobile-uiux read routes run access and entitlement checks concurrently
     createDashboardSupabaseReadModelClientMock.mockReturnValue({
       name: 'dashboard-read-model-client',
     } as never);
-    fetchDashboardReadModelMock.mockResolvedValue(dashboardData as never);
-    fetchDailyReportsReadModelMock.mockResolvedValue(
-      dailyReportsReadModel as never
-    );
+    fetchDashboardReadModelMock.mockResolvedValue({
+      dashboard: dashboardData,
+      hasTodayPatientReport: false,
+    });
+    fetchDailyReportsReadModelMock.mockResolvedValue(dailyReportsReadModel);
   });
 
   afterEach(() => {
