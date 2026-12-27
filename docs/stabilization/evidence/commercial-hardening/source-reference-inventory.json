@@ -1099,7 +1099,7 @@
         },
         {
           "path": "src/app/api/manager/staff-analysis/route.ts",
-          "line": 219,
+          "line": 213,
           "clientModule": false
         },
         {
@@ -2088,7 +2088,7 @@
         },
         {
           "path": "src/app/api/manager/staff-analysis/route.ts",
-          "line": 169,
+          "line": 163,
           "clientModule": false
         },
         {
@@ -2354,7 +2354,7 @@
         },
         {
           "path": "src/app/api/manager/staff-analysis/route.ts",
-          "line": 147,
+          "line": 141,
           "clientModule": false
         },
         {
@@ -3131,7 +3131,7 @@
         },
         {
           "path": "src/app/api/manager/staff-analysis/route.ts",
-          "line": 195,
+          "line": 189,
           "clientModule": false
         },
         {
