@@ -19,7 +19,6 @@ export const MANAGER_CLINIC_COMPARISON_COMPARE_MODES = [
 ] as const;
 
 export type ManagerClinicComparisonReservationRecord = {
-  id: string;
   clinicId: string;
   status: string | null;
 };

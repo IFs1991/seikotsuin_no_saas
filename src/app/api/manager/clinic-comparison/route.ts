@@ -28,7 +28,6 @@ const MANAGER_CLINIC_COMPARISON_ALLOWED_ROLES = ['manager'] as const;
 type AdminClient = ReturnType<typeof createAdminClient>;
 
 type ReservationQueryRow = {
-  id: string;
   clinic_id: string;
   status: string | null;
 };
@@ -48,7 +47,6 @@ function toReservationRecord(
   row: ReservationQueryRow
 ): ManagerClinicComparisonReservationRecord {
   return {
-    id: row.id,
     clinicId: row.clinic_id,
     status: row.status,
   };
@@ -70,7 +68,7 @@ async function fetchReservations(
   const rows = await fetchAllRows<ReservationQueryRow>((from, to) => {
     let query = adminClient
       .from('reservations')
-      .select('id, clinic_id, status')
+      .select('clinic_id, status')
       .in('clinic_id', [...clinicIds])
       .eq('is_deleted', false);
 

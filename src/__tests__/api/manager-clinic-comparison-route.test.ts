@@ -66,12 +66,15 @@ type RevenueRpcRow = {
 
 class ReservationQueryMock {
   private rows: ReservationRow[];
+  columns: string[] = [];
+  orderBy?: string;
 
   constructor(rows: readonly ReservationRow[]) {
     this.rows = [...rows];
   }
 
-  select() {
+  select(columns: string) {
+    this.columns = columns.split(',').map(column => column.trim());
     return this;
   }
 
@@ -103,7 +106,11 @@ class ReservationQueryMock {
     return this;
   }
 
-  order() {
+  order(column: keyof ReservationRow) {
+    this.orderBy = column;
+    this.rows.sort((a, b) =>
+      String(a[column]).localeCompare(String(b[column]))
+    );
     return this;
   }
 
@@ -112,8 +119,13 @@ class ReservationQueryMock {
     return this;
   }
 
-  returns<T>() {
-    return Promise.resolve({ data: this.rows as T, error: null });
+  returns() {
+    const data = this.rows.map(row =>
+      Object.fromEntries(
+        Object.entries(row).filter(([key]) => this.columns.includes(key))
+      )
+    );
+    return Promise.resolve({ data, error: null });
   }
 }
 
@@ -316,6 +328,39 @@ describe('GET /api/manager/clinic-comparison', () => {
       cancellationRate: 50,
       revenueChangeRate: 50,
     });
+  });
+
+  it('counts identical rows across pages in both periods without fetching reservation IDs', async () => {
+    const { fromMock } = mockAdminClient({
+      currentRevenue: [],
+      previousRevenue: [],
+      reservations: Array.from({ length: 2002 }, (_, index) => ({
+        id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+        clinic_id: clinicA,
+        status: 'completed',
+        start_time:
+          index < 1001
+            ? '2026-05-10T00:00:00.000Z'
+            : '2026-06-10T00:00:00.000Z',
+        is_deleted: false,
+      })),
+    });
+
+    const response = await getClinicComparison();
+    const json: unknown = await response.json();
+    if (!isSuccessPayload(json)) throw new Error('expected success payload');
+    expect(json.data.rows.find(row => row.clinicId === clinicA)).toMatchObject({
+      reservationCount: 1001,
+      completedReservationCount: 1001,
+      reservationChangeRate: 0,
+    });
+    expect(fromMock).toHaveBeenCalledTimes(4);
+    for (const result of fromMock.mock.results) {
+      if (result.type !== 'return')
+        throw new Error('expected reservation query');
+      expect(result.value.orderBy).toBe('id');
+      expect(result.value.columns).toEqual(['clinic_id', 'status']);
+    }
   });
 
   it('returns empty data when manager has no assignments without fallback scope', async () => {
